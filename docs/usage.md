@@ -173,7 +173,8 @@ pnpm exec crossecute check plan.json safe-tx.json
 
 For npm, run `npm exec -- crossecute check plan.json safe-tx.json`.
 Review the planned calls, then compare the printed `safeTxHash` with the hash shown
-by your signer. The CLI checks the files locally. Use the [Foundry walkthrough](#foundry)
+by your signer. Pass `--safe-tx-hash <hash>` after the two files to have the CLI fail unless the
+transaction hashes to that value. The CLI checks the files locally. Use the [Foundry walkthrough](#foundry)
 to simulate the calls against chain state.
 
 ## Forge Attest
@@ -225,6 +226,17 @@ A Safe-signed dispatch transaction is signed with the SDK instead:
 `crossecute signed-propose` and `signed-confirm` with `--attest attest.toml --producer <repo>@<commit>`
 run the same claim and then show the destination execution notice, which `attest.sh --attest` does not
 ([Propose, confirm and export through Safe Queue](#propose-confirm-and-export-through-safe-queue)).
+
+`out/example-plan.json` is unclaimed because Forge Attest claims only Safe transactions. The plan
+does not need its own attestation: `crossecute check` requires each call to encode its batch's
+destination chain, receiver and calls, and the Safe transaction's data to be exactly those calls.
+A plan that passes the check against the attested hash therefore describes what that hash
+executes on every destination, wherever the plan file came from. Review the plan and bind it to
+the claim's pinned hash:
+
+```bash
+crossecute check out/example-plan.json out/example-safe-tx.json --safe-tx-hash 0x<expected_safe_tx_hash>
+```
 
 In an npm-based producer repository, set `producer_setup` to `npm ci --ignore-scripts`.
 

@@ -18,6 +18,26 @@ describe("Safe transaction typed data", () => {
     expect(() => requireSafeTx(plan, parseSafeTxTypedData(envelopeJson))).not.toThrow();
   });
 
+  it("accepts the expected safeTxHash in any hex case", () => {
+    expect(() => requireSafeTx(plan, parseSafeTxTypedData(envelopeJson), `0x${solidityHash.slice(2).toUpperCase()}`))
+      .not.toThrow();
+  });
+
+  it("rejects a plan carried by a transaction with another safeTxHash", () => {
+    const other = `0x${"11".repeat(32)}` as const;
+    expect(() => requireSafeTx(plan, parseSafeTxTypedData(envelopeJson), other)).toThrow(`not the expected ${other}`);
+  });
+
+  it("rejects the expected hash when the nonce differs, though the calls match", () => {
+    const envelope = parseSafeTxTypedData(envelopeJson);
+    envelope.tx.nonce += 1n;
+    expect(() => requireSafeTx(plan, envelope, solidityHash as `0x${string}`)).toThrow("not the expected");
+  });
+
+  it("refuses an expected hash that is not a 32-byte word", () => {
+    expect(() => requireSafeTx(plan, parseSafeTxTypedData(envelopeJson), "0x1234")).toThrow("not a 32-byte hex word");
+  });
+
   it("rejects MultiSend data that differs", () => {
     const envelope = parseSafeTxTypedData(envelopeJson);
     envelope.tx.data = `${envelope.tx.data}00`;

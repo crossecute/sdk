@@ -12,18 +12,19 @@ import { scaffoldAuthorityRelay } from "./authorityAttest.js";
 import { parseDeliveryBundle, serializeDeliveryBundle } from "./bundle.js";
 import { parseProducerPin } from "./forgeAttest.js";
 import { attestPinned } from "./forgeAttestRunner.js";
-import { address, array, bytesHex, object, uint } from "./json.js";
+import { address, array, bytesHex, object, uint, word } from "./json.js";
 import { requirePlan, parsePlan } from "./plan.js";
 import { SafeQueue, type SafeQueueSigner } from "./safeQueue.js";
 import { requireSafeTx, parseSafeTxTypedData, safeTxHashes, serializeSafeTxFields } from "./safeTx.js";
 
-const usage = `usage: crossecute check <plan.json> [safe-tx.json]
+const usage = `usage: crossecute check <plan.json> [safe-tx.json [--safe-tx-hash <hash>]]
        crossecute signed-propose <unsigned-bundle.json> <owner> (--attest <attest.toml> --producer <repo>@<commit> | --no-attest)
        crossecute signed-confirm <unsigned-bundle.json> <owner> (--attest <attest.toml> --producer <repo>@<commit> | --no-attest)
        crossecute signed-export <unsigned-bundle.json> <owner> [<owner> ...]
        crossecute authority-relay <relay-config.json> <new-output-directory>
 
-check verifies a plain-mode plan and prints the Safe transaction hashes.
+check verifies a plain-mode plan and prints the Safe transaction hashes. With --safe-tx-hash it also
+fails unless the transaction hashes to that value, such as a claim's attested expected_safe_tx_hash.
 signed-propose and signed-confirm run Forge Attest on the claim (unless --no-attest), refuse unless it
 reproduced the bundle from the --producer you typed, prompt for acknowledgment and sign with a Ledger via cast.
 signed-export prints the bundle with confirmations for the specified destination quorum.
@@ -92,7 +93,7 @@ async function signedQueue(command: string, draftPath: string, owners: string[])
   console.log(hash);
 }
 
-function check(planPath: string, safeTxPath?: string): void {
+function check(planPath: string, safeTxPath?: string, expectedSafeTxHash?: string): void {
   const plan = parsePlan(readFileSync(planPath, "utf8"));
   requirePlan(plan);
   console.log(
@@ -105,7 +106,7 @@ function check(planPath: string, safeTxPath?: string): void {
   if (!safeTxPath) return;
 
   const envelope = parseSafeTxTypedData(readFileSync(safeTxPath, "utf8"));
-  requireSafeTx(plan, envelope);
+  requireSafeTx(plan, envelope, expectedSafeTxHash === undefined ? undefined : word(expectedSafeTxHash, "--safe-tx-hash"));
   const { domainHash, messageHash, safeTxHash } = safeTxHashes(envelope);
   console.log(`Safe transaction at nonce ${envelope.tx.nonce}${envelope.tx.operation === 1 ? " through MultiSendCallOnly" : ""}`);
   console.log(`  domain hash:  ${domainHash}`);
@@ -166,6 +167,7 @@ async function main([command, path, ...args]: string[]): Promise<void> {
   if (!path) throw new Error(usage);
   if (command === "authority-relay" && args.length === 1) return authorityRelay(path, args[0]);
   if (command === "check" && args.length <= 1) return check(path, args[0]);
+  if (command === "check" && args.length === 3 && args[1] === "--safe-tx-hash") return check(path, args[0], args[2]);
   if (["signed-propose", "signed-confirm", "signed-export"].includes(command)) return signedQueue(command, path, args);
   throw new Error(usage);
 }
