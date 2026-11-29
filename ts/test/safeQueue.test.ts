@@ -1,11 +1,15 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type Address, type Hex, concatHex, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
   type SafeQueueSigner, buildDeliveryBundle, buildMerklePackage, encodeEvm, parseDeliveryBundle,
-  registerRootCalldata, SafeQueue, serializeDeliveryBundle, serializeSafeTxFields, signedDispatchNotice,
+  parseProducerPin, registerRootCalldata, requireConfigProducer, SafeQueue, safeTxHashes, serializeDeliveryBundle, serializeSafeTxFields, signedDispatchNotice,
   signedDispatchTx, sendMessageCalldataSigned, submitLeafFromBundle, submitMessageFromBundle,
 } from "../src/index.js";
+import { attestPinned, runForgeAttest } from "../src/forgeAttestRunner.js";
 
 const safe = "0x0000000000000000000000000000000000000001";
 const transmitter = "0x0000000000000000000000000000000000000002";
@@ -24,13 +28,13 @@ function draft(kind: "standalone" | "merkle" = "standalone") {
   return buildDeliveryBundle({ envelope: signedDispatchTx(10n, safe, transmitter, 42n, payload), signatures: "0x", merkle });
 }
 
-function signer(account: typeof alice, acknowledged = true) {
+function signer(account: typeof alice, acknowledged = true, attest: SafeQueueSigner["attest"] = null) {
   const acknowledgment = vi.fn<SafeQueueSigner["acknowledge"]>(() => acknowledged);
   const signTypedData = vi.fn<SafeQueueSigner["signTypedData"]>(async (data) => {
     expect(acknowledgment).toHaveBeenCalledOnce();
     return account.signTypedData(data);
   });
-  return { address: account.address, acknowledge: acknowledgment, signTypedData };
+  return { address: account.address, attest, acknowledge: acknowledgment, signTypedData };
 }
 
 function mockQueue(input: ReturnType<typeof draft>) {
@@ -79,8 +83,8 @@ describe("signed dispatch through Safe Queue", () => {
     const confirmer = signer(bob);
     await expect(queue.propose(input, proposer)).resolves.toBe(input.safeTxHash);
     await expect(queue.confirm(input, confirmer)).resolves.toBe(input.safeTxHash);
-    expect(proposer.acknowledge).toHaveBeenCalledWith(signedDispatchNotice, input);
-    expect(confirmer.acknowledge).toHaveBeenCalledWith(signedDispatchNotice, input);
+    expect(proposer.acknowledge).toHaveBeenCalledWith(signedDispatchNotice, input, null);
+    expect(confirmer.acknowledge).toHaveBeenCalledWith(signedDispatchNotice, input, null);
 
     const bundle = await queue.exportBundle(input, [alice.address, bob.address]);
     const independentBundle = parseDeliveryBundle(serializeDeliveryBundle(bundle));
@@ -145,5 +149,173 @@ describe("signed dispatch through Safe Queue", () => {
     const owner = { ...signer(bob), address: alice.address };
     await expect(queue.propose(input, owner)).rejects.toThrow("signature does not match");
     expect(request).not.toHaveBeenCalled();
+  });
+});
+
+// A Forge Attest checkout whose attest.sh prints the verdict stored at the config path and exits with
+// the status stored next to it, so the real runner and the gate run without forge or network access.
+const checkout = mkdtempSync(join(tmpdir(), "crossecute-attest-stub-"));
+writeFileSync(join(checkout, "attest.sh"), `#!/usr/bin/env bash
+[[ $# == 3 && "$1" == --config && "$3" == --json ]] || exit 2
+cat "$2"
+echo "stub report" >&2
+exit "$(cat "$2.status")"
+`);
+chmodSync(join(checkout, "attest.sh"), 0o755);
+afterAll(() => rmSync(checkout, { recursive: true, force: true }));
+
+const producer = { repo: "https://github.com/example/ops", commit: "ab".repeat(20) };
+
+let configs = 0;
+function attestation(verdict: unknown, status = 0, expected = producer) {
+  const config = join(checkout, `attest-${configs++}.toml`);
+  writeFileSync(config, verdict === undefined ? "" : JSON.stringify(verdict));
+  writeFileSync(`${config}.status`, String(status));
+  return { producer: expected, run: vi.fn(() => runForgeAttest(checkout, config)) };
+}
+
+/** The single-claim layout attest.sh v1.4.0 prints for a draft written by a Forge producer. */
+function flatVerdict(input: ReturnType<typeof draft>, chainId = input.homeChainId) {
+  const tx = input.evidence.signedSafeTx.safeTx;
+  const { domainHash, messageHash, safeTxHash } = safeTxHashes({ chainId, safe: input.safe, tx });
+  return {
+    attested: true,
+    producer: { ...producer, script: "script/Send.s.sol:Send" },
+    safe: { address: input.safe.toLowerCase(), nonce: tx.nonce.toString(), network: "optimism", version: "1.4.1" },
+    toolchain: { forge: "1.8.1", forge_commit: "", cast: "1.8.1", producer_solc: "0.8.28" },
+    hashes: {
+      output_sha256: "", canonical_sha256: "", domain: domainHash, message: messageHash,
+      safe_tx: safeTxHash, safe_tx_solidity: safeTxHash, safe_tx_live: "",
+    },
+    nested: null, proposal: null, failures: [] as string[],
+  };
+}
+
+function claim(input: ReturnType<typeof draft>, outputPath: string) {
+  const { safe, hashes } = flatVerdict(input);
+  return {
+    output_path: outputPath, run: 0, attested: true, safe, chain_id: input.homeChainId.toString(), live: true,
+    hashes, nested: null, proposal: null, url: "", failures: [] as string[],
+  };
+}
+
+/** The multi-claim layout, with the draft's claim beside another output's. */
+function runsVerdict(claims: ReturnType<typeof claim>[]) {
+  return { attested: true, layout: "runs", producer, toolchain: {}, runs: [], claims, failures: [] as string[] };
+}
+
+describe("Forge Attest gate before the destination execution notice", () => {
+  const queue = new SafeQueue({ apiKey: "example-token" });
+  const other = draft("merkle");
+
+  it("signs an attested draft after the notice and names the producer", async () => {
+    const input = draft();
+    const { request } = mockQueue(input);
+    const attest = attestation(flatVerdict(input));
+    const owner = signer(alice, true, attest);
+    await expect(queue.propose(input, owner)).resolves.toBe(input.safeTxHash);
+    expect(owner.acknowledge).toHaveBeenCalledWith(signedDispatchNotice, input, producer);
+    expect(attest.run.mock.invocationCallOrder[0]).toBeLessThan(owner.acknowledge.mock.invocationCallOrder[0]);
+    expect(owner.signTypedData).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it("confirms with the one matching claim of a multi-claim verdict", async () => {
+    const input = draft();
+    mockQueue(input);
+    await queue.propose(input, signer(alice));
+    const owner = signer(bob, true, attestation(runsVerdict([claim(other, "out/other.json"), claim(input, "out/send.json")])));
+    await expect(queue.confirm(input, owner)).resolves.toBe(input.safeTxHash);
+    expect(owner.acknowledge).toHaveBeenCalledWith(signedDispatchNotice, input, producer);
+  });
+
+  const input = draft();
+  const refusals: [string, ReturnType<typeof attestation>, string][] = [
+    ["NOT ATTESTED", attestation({ ...flatVerdict(input), attested: false, failures: ["canonical sha256 mismatch"] }, 1),
+      "did not attest: canonical sha256 mismatch"],
+    ["another safeTxHash", attestation(flatVerdict(other)), "found 0"],
+    ["another Safe", attestation((() => {
+      const v = flatVerdict(input);
+      v.safe.address = "0x0000000000000000000000000000000000000009";
+      return v;
+    })()), "another Safe"],
+    ["another nonce", attestation((() => {
+      const v = flatVerdict(input);
+      v.safe.nonce = "43";
+      return v;
+    })()), "another Safe nonce"],
+    ["a claim for another chain", attestation(runsVerdict([{ ...claim(input, "out/send.json"), chain_id: "8453" }])),
+      "another chain"],
+    ["a flat verdict with another domain", attestation({ ...flatVerdict(input, 8453n), hashes: {
+      ...flatVerdict(input, 8453n).hashes, safe_tx: input.safeTxHash,
+    } }), "another Safe domain"],
+    ["a matching claim that failed", attestation(runsVerdict([{ ...claim(input, "out/send.json"), attested: false }])),
+      "claim did not attest"],
+    ["no matching claim", attestation(runsVerdict([claim(other, "out/other.json")])), "found 0"],
+    ["two matching claims", attestation(runsVerdict([claim(input, "out/a.json"), claim(input, "out/b.json")])), "found 2"],
+    ["no verdict", attestation(undefined, 1), "no verdict"],
+    ["an exit status that disagrees", attestation({ ...flatVerdict(input), attested: false }, 0), "disagrees"],
+    ["a verdict from another producer repo", attestation({ ...flatVerdict(input), producer: {
+      ...producer, repo: "https://github.com/attacker/ops",
+    } }), "not the pinned"],
+    ["a verdict from another producer commit", attestation(runsVerdict([claim(input, "out/send.json")]), 0, {
+      ...producer, commit: "cd".repeat(20),
+    }), "not the pinned"],
+  ];
+
+  it.each(refusals)("refuses %s before the notice", async (_, attest, message) => {
+    const { request } = mockQueue(input);
+    const owner = signer(alice, true, attest);
+    await expect(queue.propose(input, owner)).rejects.toThrow(message);
+    expect(attest.run).toHaveBeenCalledOnce();
+    expect(owner.acknowledge).not.toHaveBeenCalled();
+    expect(owner.signTypedData).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("requires an explicit choice of attestation", async () => {
+    const input = draft();
+    const { request } = mockQueue(input);
+    const owner = { ...signer(alice), attest: undefined } as unknown as SafeQueueSigner;
+    await expect(queue.propose(input, owner)).rejects.toThrow("signer.attest");
+    expect(owner.acknowledge).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+});
+
+describe("the owner's producer pin", () => {
+  const config = (repo: string, commit: string, extra = "") =>
+    `producer_repo = "${repo}"\nproducer_commit = "${commit}" # pinned\n${extra}\n[[run]]\nscript = "script/Send.s.sol:Send"\n`;
+
+  it("splits a pin at its last @", () => {
+    expect(parseProducerPin(`git@github.com:example/ops.git@${producer.commit}`))
+      .toEqual({ repo: "git@github.com:example/ops.git", commit: producer.commit });
+    expect(parseProducerPin(`${producer.repo}@${"ef".repeat(32)}`).commit).toBe("ef".repeat(32));
+  });
+
+  it.each(["https://github.com/example/ops", `@${producer.commit}`, `${producer.repo}@abc123`,
+    `${producer.repo}@${"AB".repeat(20)}`])("refuses the pin %s", (pin) => {
+    expect(() => parseProducerPin(pin)).toThrow("--producer");
+  });
+
+  it("accepts a config that names the pinned producer", () => {
+    expect(() => requireConfigProducer(config(producer.repo, producer.commit), producer)).not.toThrow();
+  });
+
+  it.each([
+    ["another repo", config("https://github.com/attacker/ops", producer.commit), "not the pinned"],
+    ["another commit", config(producer.repo, "cd".repeat(20)), "not the pinned"],
+    ["an unquoted value", `producer_repo = ${producer.repo}\nproducer_commit = "${producer.commit}"\n`, "not the pinned"],
+    ["a second producer_repo line", config(producer.repo, producer.commit, 'producer_repo = "https://github.com/attacker/ops"'),
+      "exactly once, found 2"],
+    ["no producer_commit", `producer_repo = "${producer.repo}"\n`, "exactly once, found 0"],
+  ])("refuses a config with %s", (_, text, message) => {
+    expect(() => requireConfigProducer(text, producer)).toThrow(message);
+  });
+
+  it("refuses a config naming another producer before fetching or running Forge Attest", async () => {
+    const path = join(checkout, "attacker.toml");
+    writeFileSync(path, config("https://github.com/attacker/ops", producer.commit));
+    await expect(attestPinned(path, producer)).rejects.toThrow("not the pinned");
   });
 });
