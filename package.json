@@ -1,7 +1,19 @@
 {
   "name": "@crossecute/sdk",
   "version": "0.5.0",
-  "description": "Foundry and TypeScript helpers for building, simulating and checking Crossecute operations",
+  "description": "crossecute SDK: simulate cross-chain Safe multisig operations with Foundry and check the transaction before signing.",
+  "keywords": [
+    "crossecute",
+    "cross-chain",
+    "multisig",
+    "safe",
+    "safe-wallet",
+    "governance",
+    "foundry",
+    "solidity",
+    "typescript",
+    "cli"
+  ],
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
