@@ -2,9 +2,9 @@ import { type DeliveryBundle } from "./bundle.js";
 import { address, array, uint, word } from "./json.js";
 import { safeTxHashes } from "./safeTx.js";
 
-/** Forge Attest v1.4.0, which the CLI runs. scripts/check-forge-attest.sh reads both values from here. */
+/** Forge Attest v1.4.1, which the CLI runs. scripts/check-forge-attest.sh reads both values from here. */
 export const FORGE_ATTEST_REPO = "https://github.com/crossecute/forge-attest";
-export const FORGE_ATTEST_COMMIT = "9e76385ac2f96f171ceb9391cf9e8298e2d408cf";
+export const FORGE_ATTEST_COMMIT = "ac95bde3d0bf30530bf0140e63f69887bf663720";
 
 /** A producer repository and full commit, as `attest.toml` and a verdict name them. */
 export type AttestedProducer = { repo: string; commit: string };

@@ -174,7 +174,7 @@ function attestation(verdict: unknown, status = 0, expected = producer) {
   return { producer: expected, run: vi.fn(() => runForgeAttest(checkout, config)) };
 }
 
-/** The single-claim layout attest.sh v1.4.0 prints for a draft written by a Forge producer. */
+/** The single-claim layout attest.sh v1.4.1 prints for a draft written by a Forge producer. */
 function flatVerdict(input: ReturnType<typeof draft>, chainId = input.homeChainId) {
   const tx = input.evidence.signedSafeTx.safeTx;
   const { domainHash, messageHash, safeTxHash } = safeTxHashes({ chainId, safe: input.safe, tx });

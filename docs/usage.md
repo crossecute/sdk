@@ -221,7 +221,7 @@ expected_safe_tx_hash  = "0x<safeTxHash>"
 Destination RPC URLs (`OPTIMISM_RPC_URL`, `BASE_RPC_URL` in the example) come from the
 environment `attest.sh` runs in. Each owner then signs and proposes or confirms with
 `./attest.sh --config attest.toml --attest -- --ledger`, which never sees the key. Check the
-claim fields against the Forge Attest version you pin; this example follows v1.4.0.
+claim fields against the Forge Attest version you pin; this example follows v1.4.1.
 A Safe-signed dispatch transaction is signed with the SDK instead:
 `crossecute signed-propose` and `signed-confirm` with `--attest attest.toml --producer <repo>@<commit>`
 run the same claim and then show the destination execution notice, which `attest.sh --attest` does not
@@ -240,7 +240,7 @@ crossecute check out/example-plan.json out/example-safe-tx.json --safe-tx-hash 0
 
 In an npm-based producer repository, set `producer_setup` to `npm ci --ignore-scripts`.
 
-`pnpm run test:attest` runs Forge Attest v1.4.0's own reader and hash derivation over the
+`pnpm run test:attest` runs Forge Attest v1.4.1's own reader and hash derivation over the
 typed data the tests write, and checks the hash matches the SDK's. It fetches the commit pinned
 in `ts/src/forgeAttest.ts`, the one the signing commands run.
 
@@ -640,7 +640,7 @@ names, so a config and bundle from the same untrusted sender would otherwise att
 The repository must match the config's `producer_repo` string exactly. The command refuses an
 `attest.toml` whose `producer_repo` or `producer_commit` differs from the pin before it fetches
 Forge Attest, because `attest.sh` runs the producer's script. It then fetches Forge Attest at the
-commit the SDK exports as `FORGE_ATTEST_COMMIT` (v1.4.0), runs `attest.sh --json` on the checked
+commit the SDK exports as `FORGE_ATTEST_COMMIT` (v1.4.1), runs `attest.sh --json` on the checked
 copy of the config on the owner's machine, and continues only if the run attests, the verdict
 names the pinned producer, and exactly one claim derived the bundle's `safeTxHash`. That claim
 must name the bundle's Safe address and nonce, its domain hash must be the bundle's, and in a
@@ -681,7 +681,7 @@ the acknowledgment. Safe{Wallet}'s built-in confirmation screen and `attest.sh -
 their own signing flows and show no notice.
 
 Safe Queue replaces the Safe Transaction Service's off-chain queue endpoints, which Forge Attest
-v1.4.0 still uses. While both services run, each copies proposals and confirmations written to
+v1.4.1 still uses. While both services run, each copies proposals and confirmations written to
 the other, usually within a few seconds
 ([migration guide](https://docs.safe.global/core-api/safe-queue-service-migration)). Read back
 from the service you wrote to, since the other can briefly return 404.
