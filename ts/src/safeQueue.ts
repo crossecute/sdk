@@ -1,5 +1,6 @@
 import { type Address, type Hex, concatHex, hashMessage, recoverAddress, toHex, zeroAddress } from "viem";
 import { type DeliveryBundle, buildDeliveryBundle, parseDeliveryBundle, serializeDeliveryBundle } from "./bundle.js";
+import { type AttestedProducer, requireAttestedBundle } from "./forgeAttest.js";
 import { address, array, bytesHex, uint, word } from "./json.js";
 import {
   parseSafeTxFields, safeTxFieldNames, safeTxHashes, safeTxTypes, serializeSafeTxFields,
@@ -18,7 +19,13 @@ type SignedDispatchTypedData = {
 
 export type SafeQueueSigner = {
   address: Address;
-  acknowledge: (notice: string, draft: DeliveryBundle) => boolean | Promise<boolean>;
+  /**
+   * The producer the signer expects and a function that runs Forge Attest and returns its `--json`
+   * verdict, or null to sign without a provenance check.
+   */
+  attest: { producer: AttestedProducer; run: () => Promise<unknown> } | null;
+  /** `producer` is the attested producer, or null when `attest` is null. */
+  acknowledge: (notice: string, draft: DeliveryBundle, producer: AttestedProducer | null) => boolean | Promise<boolean>;
   signTypedData: (data: SignedDispatchTypedData) => Promise<Hex>;
 };
 
@@ -71,7 +78,12 @@ async function checkedSignature(value: unknown, digest: Hex, owner: Address): Pr
 }
 
 async function sign(draft: DeliveryBundle, signer: SafeQueueSigner, owner: Address): Promise<Hex> {
-  if (await signer.acknowledge(signedDispatchNotice, structuredClone(draft)) !== true) {
+  const { attest } = signer;
+  if (attest !== null && (typeof attest?.run !== "function" || typeof attest.producer !== "object")) {
+    throw new Error("signer.attest must name the expected producer and run Forge Attest, or be null");
+  }
+  const producer = attest && requireAttestedBundle(await attest.run(), draft, attest.producer);
+  if (await signer.acknowledge(signedDispatchNotice, structuredClone(draft), producer) !== true) {
     throw new Error("signer acknowledgment is required");
   }
   const signature = await signer.signTypedData({
@@ -94,7 +106,10 @@ function confirmations(value: unknown): Map<Address, unknown> {
   return out;
 }
 
-/** Proposes and confirms off-chain through Safe Queue. Each signing call requires its own acknowledgment. */
+/**
+ * Proposes and confirms off-chain through Safe Queue. Each signing call checks the signer's attestation,
+ * then requires its own acknowledgment.
+ */
 export class SafeQueue {
   private readonly url: URL;
   private readonly apiKey?: string;

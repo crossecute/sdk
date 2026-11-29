@@ -173,7 +173,8 @@ pnpm exec crossecute check plan.json safe-tx.json
 
 For npm, run `npm exec -- crossecute check plan.json safe-tx.json`.
 Review the planned calls, then compare the printed `safeTxHash` with the hash shown
-by your signer. The CLI checks the files locally. Use the [Foundry walkthrough](#foundry)
+by your signer. Pass `--safe-tx-hash <hash>` after the two files to have the CLI fail unless the
+transaction hashes to that value. The CLI checks the files locally. Use the [Foundry walkthrough](#foundry)
 to simulate the calls against chain state.
 
 ## Forge Attest
@@ -220,12 +221,28 @@ expected_safe_tx_hash  = "0x<safeTxHash>"
 Destination RPC URLs (`OPTIMISM_RPC_URL`, `BASE_RPC_URL` in the example) come from the
 environment `attest.sh` runs in. Each owner then signs and proposes or confirms with
 `./attest.sh --config attest.toml --attest -- --ledger`, which never sees the key. Check the
-claim fields against the Forge Attest version you pin; this example follows v1.4.0.
+claim fields against the Forge Attest version you pin; this example follows v1.4.1.
+A Safe-signed dispatch transaction is signed with the SDK instead:
+`crossecute signed-propose` and `signed-confirm` with `--attest attest.toml --producer <repo>@<commit>`
+run the same claim and then show the destination execution notice, which `attest.sh --attest` does not
+([Propose, confirm and export through Safe Queue](#propose-confirm-and-export-through-safe-queue)).
+
+`out/example-plan.json` is unclaimed because Forge Attest claims only Safe transactions. The plan
+does not need its own attestation: `crossecute check` requires each call to encode its batch's
+destination chain, receiver and calls, and the Safe transaction's data to be exactly those calls.
+A plan that passes the check against the attested hash therefore describes what that hash
+executes on every destination, wherever the plan file came from. Review the plan and bind it to
+the claim's pinned hash:
+
+```bash
+crossecute check out/example-plan.json out/example-safe-tx.json --safe-tx-hash 0x<expected_safe_tx_hash>
+```
 
 In an npm-based producer repository, set `producer_setup` to `npm ci --ignore-scripts`.
 
-`pnpm run test:attest` runs Forge Attest v1.4.0's own reader and hash derivation over the
-typed data the tests write, and checks the hash matches the SDK's.
+`pnpm run test:attest` runs Forge Attest v1.4.1's own reader and hash derivation over the
+typed data the tests write, and checks the hash matches the SDK's. It fetches the commit pinned
+in `ts/src/forgeAttest.ts`, the one the signing commands run.
 
 ## TypeScript
 
@@ -610,10 +627,35 @@ Each owner reviews the destination calls and uses the SDK signing command so the
 acknowledge the destination execution notice before the Ledger signs.
 
 ```bash
-crossecute signed-propose unsigned-bundle.json "$OWNER_A"
-crossecute signed-confirm unsigned-bundle.json "$OWNER_B"
+PRODUCER=https://github.com/you/your-ops-repo@<40-hex commit you reviewed>
+crossecute signed-propose unsigned-bundle.json "$OWNER_A" --attest attest.toml --producer "$PRODUCER"
+crossecute signed-confirm unsigned-bundle.json "$OWNER_B" --attest attest.toml --producer "$PRODUCER"
 crossecute signed-export unsigned-bundle.json "$OWNER_A" "$OWNER_B" > delivery.json
 ```
+
+`signed-propose` and `signed-confirm` take either `--attest <attest.toml> --producer <repo>@<commit>`
+or `--no-attest`. `--producer` is the repository and full commit the owner reviewed, typed by the
+owner rather than read from `attest.toml`: whoever writes `attest.toml` chooses the producer it
+names, so a config and bundle from the same untrusted sender would otherwise attest each other.
+The repository must match the config's `producer_repo` string exactly. The command refuses an
+`attest.toml` whose `producer_repo` or `producer_commit` differs from the pin before it fetches
+Forge Attest, because `attest.sh` runs the producer's script. It then fetches Forge Attest at the
+commit the SDK exports as `FORGE_ATTEST_COMMIT` (v1.4.1), runs `attest.sh --json` on the checked
+copy of the config on the owner's machine, and continues only if the run attests, the verdict
+names the pinned producer, and exactly one claim derived the bundle's `safeTxHash`. That claim
+must name the bundle's Safe address and nonce, its domain hash must be the bundle's, and in a
+file with `[[run]]` tables its chain must be the home chain. The command then prints the producer
+repository and commit with the notice. Write the transaction with
+`PlanJson.safeTxTypedData` from a Forge script and set `safe_address` and `safe_nonce` in its
+claim, as in the [Forge Attest](#forge-attest) example. The run needs `git`, `forge`, `cast`,
+`jq`, `curl`, `sha256sum`, network access and the claim's RPC environment variables. Review the
+producer script at the pinned commit as well: the attestation shows that the transaction is that
+script's output, not that the script is right.
+
+The SDK accepts only a verdict from a run it started. A verdict file is not evidence: anyone can
+write `"attested": true`. Use `--no-attest` for a transaction no Forge script produces, such as
+an envelope built in TypeScript. The owner then relies on reviewing the destination calls in the
+bundle.
 
 The export arguments identify the EOA owners whose signatures form quorum on the target
 receiver. Check the receiver's stored authority before choosing them. Export verifies the
@@ -629,10 +671,20 @@ workflow performs off-chain proposal and confirmation requests. Direct submissio
 while the source transaction is still pending and the bridge is offline.
 
 For another signing interface, use `SafeQueue.propose` and `SafeQueue.confirm` with a
-`SafeQueueSigner`. Its `acknowledge` callback must present the notice and return the owner's
-decision. The SDK calls `signTypedData` only after the owner accepts. Use the SDK signing path
-for every owner to get the acknowledgment. Safe{Wallet}'s built-in confirmation screen runs
-its own signing flow.
+`SafeQueueSigner`. Its `attest` field is `{ producer, run }`, where `producer` is the repository
+and commit the owner pinned and `run` runs Forge Attest and returns the parsed `--json` verdict,
+or is `null` to skip the provenance check. `SafeQueue` checks the verdict with
+`requireAttestedBundle` before `acknowledge` runs, and passes the attested producer (or `null`)
+to `acknowledge`, which must present the notice and return the owner's decision. The SDK calls
+`signTypedData` only after the owner accepts. Use the SDK signing path for every owner to get
+the acknowledgment. Safe{Wallet}'s built-in confirmation screen and `attest.sh --attest` run
+their own signing flows and show no notice.
+
+Safe Queue replaces the Safe Transaction Service's off-chain queue endpoints, which Forge Attest
+v1.4.1 still uses. While both services run, each copies proposals and confirmations written to
+the other, usually within a few seconds
+([migration guide](https://docs.safe.global/core-api/safe-queue-service-migration)). Read back
+from the service you wrote to, since the other can briefly return 404.
 
 ### LayerZero OFT conduits
 
