@@ -98,18 +98,18 @@ library PlanJson {
     }
 
     /// @param builder Adds the Transaction Builder's `operation` field.
-    function _homeCalls(Call[] memory calls, bool builder) private pure returns (string memory json) {
+    function _homeCalls(Call[] memory items, bool builder) private pure returns (string memory json) {
         json = "[";
-        for (uint256 i; i < calls.length; ++i) {
+        for (uint256 i; i < items.length; ++i) {
             json = string.concat(
                 json,
                 i == 0 ? "" : ",",
                 '{"to":"',
-                vm.toString(calls[i].target),
+                vm.toString(items[i].target),
                 '","value":"',
-                vm.toString(calls[i].value),
+                vm.toString(items[i].value),
                 '","data":"',
-                vm.toString(calls[i].data),
+                vm.toString(items[i].data),
                 builder ? '","operation":"0"}' : '"}'
             );
         }
@@ -126,28 +126,37 @@ library PlanJson {
             b.bootstrap ? "true" : "false",
             ',"gasUsed":"',
             vm.toString(b.gasUsed),
-            '","attributes":['
+            '","attributes":',
+            bytesArray(b.attributes),
+            ',"calls":',
+            calls(b.calls),
+            "}"
         );
-        for (uint256 i; i < b.attributes.length; ++i) {
-            json = string.concat(json, i == 0 ? '"' : ',"', vm.toString(b.attributes[i]), '"');
-        }
-        json = string.concat(json, '],"calls":', _calls(b.calls), "}");
     }
 
-    function _calls(Call[] memory calls) private pure returns (string memory json) {
+    /// @notice `[{"target","value","data"}]`, the layout `Call` takes in every SDK file.
+    function calls(Call[] memory items) internal pure returns (string memory json) {
         json = "[";
-        for (uint256 i; i < calls.length; ++i) {
+        for (uint256 i; i < items.length; ++i) {
             json = string.concat(
                 json,
                 i == 0 ? "" : ",",
                 '{"target":"',
-                vm.toString(calls[i].target),
+                vm.toString(items[i].target),
                 '","value":"',
-                vm.toString(calls[i].value),
+                vm.toString(items[i].value),
                 '","data":"',
-                vm.toString(calls[i].data),
+                vm.toString(items[i].data),
                 '"}'
             );
+        }
+        json = string.concat(json, "]");
+    }
+
+    function bytesArray(bytes[] memory items) internal pure returns (string memory json) {
+        json = "[";
+        for (uint256 i; i < items.length; ++i) {
+            json = string.concat(json, i == 0 ? '"' : ',"', vm.toString(items[i]), '"');
         }
         json = string.concat(json, "]");
     }

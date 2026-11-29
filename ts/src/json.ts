@@ -27,10 +27,19 @@ export function address(v: unknown, at: string): Address {
   }
 }
 
-export function object(v: unknown, keys: readonly string[], at: string): Record<string, unknown> {
+/** An object holding every key in `keys`, any of `optional`, and nothing else. */
+export function object(v: unknown, keys: readonly string[], at: string, optional: readonly string[] = []): Record<string, unknown> {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error(`${at}: not an object`);
-  if (Object.keys(v).sort().join() !== [...keys].sort().join()) throw new Error(`${at}: fields must be exactly ${keys.join(", ")}`);
+  const present = Object.keys(v);
+  if (keys.some((k) => !present.includes(k)) || present.some((k) => !keys.includes(k) && !optional.includes(k))) {
+    throw new Error(`${at}: fields must be exactly ${keys.join(", ")}${optional.length ? ` and optionally ${optional.join(", ")}` : ""}`);
+  }
   return v as Record<string, unknown>;
+}
+
+export function text(v: unknown, at: string): string {
+  if (typeof v !== "string") throw new Error(`${at}: not a string`);
+  return v;
 }
 
 export function array(v: unknown, at: string): unknown[] {

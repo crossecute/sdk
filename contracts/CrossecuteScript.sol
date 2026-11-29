@@ -10,12 +10,11 @@ import {ChainKey} from "@crossecute/protocol/addressing/ChainKey.sol";
 import {Erc7930} from "@crossecute/protocol/addressing/Erc7930.sol";
 import {IConduitTransceiver} from "@crossecute/protocol/messaging/outbound/TransmitterBase.sol";
 import {OwnableTransmitter} from "@crossecute/protocol/messaging/outbound/OwnableTransmitter.sol";
-import {TransceiverExtension} from "@crossecute/protocol/messaging/transceiver/TransceiverExtension.sol";
-import {ChainRegistry} from "@crossecute/protocol/registry/ChainRegistry.sol";
 import {Batch, Plan, SafeTx} from "./Types.sol";
 import {PlanJson} from "./PlanJson.sol";
 import {ISafe} from "./ISafe.sol";
-import {SafeTxHash} from "./SafeTxHash.sol";
+import {SafeChecks} from "./SafeChecks.sol";
+import {ConduitChecks} from "./ConduitChecks.sol";
 import {LzDvn} from "./LzDvn.sol";
 
 /// @title CrossecuteScript
@@ -52,11 +51,6 @@ abstract contract CrossecuteScript is Script {
     error NothingPlanned();
     error LzDeadDvn(uint256 chainId, uint32 eid);
     error LzTransceiverDeadDvn(uint256 chainId, uint32 eid);
-    error NotAConduit(address transmitter);
-    error TransceiverNotRegistered(address transceiver, address expected);
-    error TransmitterNotFromTransceiver(address transmitter, address expected);
-    error SafeNonceUsed(uint256 nonce, uint256 current);
-    error SafeTxHashMismatch(bytes32 safe, bytes32 local);
     error UnsupportedSafeVersion(string version);
     error NoMultiSendCallOnly(string version);
 
@@ -102,22 +96,10 @@ abstract contract CrossecuteScript is Script {
 
     /* ================================= conduit ================================= */
 
-    /// @notice Reverts unless the registry places the transmitter's transceiver for its provider
-    ///         on this chain, and that transceiver's CREATE2 places the transmitter.
-    /// @dev Every later read (receiver, route, quote) trusts the transmitter and transceiver, so
-    ///      a lookalike transmitter could otherwise steer simulation and planning. The provider
-    ///      and the CREATE2 inputs are read from the contracts being checked, which is sound
-    ///      because each is bound by an address derived from the trusted registry. A home whose
-    ///      CREATE2 is not `Predetermined` (zkSync, Tron) has no registry prediction and fails here.
+    /// @notice `ConduitChecks.verify` on the home fork.
     function _verifyConduit(address registry) internal virtual {
         _selectHome();
-        if (address(transmitter).code.length == 0) revert NotAConduit(address(transmitter));
-        TransceiverExtension transceiver = TransceiverExtension(payable(transmitter.transceiver()));
-        address expected =
-            ChainRegistry(registry).predictTransceiver(ChainKey.forEvm(block.chainid), transceiver.messageProvider());
-        if (address(transceiver) != expected) revert TransceiverNotRegistered(address(transceiver), expected);
-        expected = transceiver.predictTransmitter(transmitter.deployer(), transmitter.conduitSalt());
-        if (address(transmitter) != expected) revert TransmitterNotFromTransceiver(address(transmitter), expected);
+        ConduitChecks.verify(registry, address(transmitter));
     }
 
     /* ================================ receivers ================================ */
@@ -311,40 +293,17 @@ abstract contract CrossecuteScript is Script {
     ///         MultiSendCallOnly. Checked against the owner Safe's own `getTransactionHash`.
     function _safeTx(Plan memory plan, uint256 nonce) internal returns (SafeTx memory t, bytes32 safeTxHash) {
         _selectHome();
-        ISafe safe = ISafe(plan.owner);
-        uint256 current = safe.nonce();
-        if (nonce < current) revert SafeNonceUsed(nonce, current);
-
         t.nonce = nonce;
         if (plan.calls.length == 1) {
             t.to = plan.calls[0].target;
             t.value = plan.calls[0].value;
             t.data = plan.calls[0].data;
         } else {
-            t.to = _multiSendCallOnly(safe.VERSION());
+            t.to = _multiSendCallOnly(ISafe(plan.owner).VERSION());
             t.operation = 1;
             t.data = abi.encodeWithSelector(MULTI_SEND, _multiSendPacked(plan.calls));
         }
-
-        safeTxHash = SafeTxHash.hash(block.chainid, plan.owner, t);
-        bytes32 live = safe.getTransactionHash(
-            t.to,
-            t.value,
-            t.data,
-            t.operation,
-            t.safeTxGas,
-            t.baseGas,
-            t.gasPrice,
-            t.gasToken,
-            t.refundReceiver,
-            t.nonce
-        );
-        if (live != safeTxHash) revert SafeTxHashMismatch(live, safeTxHash);
-
-        console2.log("Safe %s on chain %s, nonce %s", plan.owner, block.chainid, nonce);
-        console2.log("domain hash:  %s", vm.toString(SafeTxHash.domainSeparator(block.chainid, plan.owner)));
-        console2.log("message hash: %s", vm.toString(SafeTxHash.structHash(t)));
-        console2.log("safeTxHash:   %s", vm.toString(safeTxHash));
+        safeTxHash = SafeChecks.requireUnspent(plan.owner, t);
     }
 
     /// @notice The MultiSendCallOnly a Safe of `version` uses on this chain: the first known

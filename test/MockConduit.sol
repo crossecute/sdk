@@ -38,12 +38,20 @@ contract MockTransceiver {
         return abi.encodePacked(predicted);
     }
 
+    mapping(bytes32 => address) public predictedForSalt;
+
     function setPredictedTransmitter(address at) external {
         predictedTransmitter = at;
     }
 
-    function predictTransmitter(address, bytes32) external view returns (address) {
-        return predictedTransmitter;
+    /// @dev Several conduits of one transceiver differ by salt.
+    function setPredictedTransmitter(bytes32 salt, address at) external {
+        predictedForSalt[salt] = at;
+    }
+
+    function predictTransmitter(address, bytes32 salt) external view returns (address) {
+        address at = predictedForSalt[salt];
+        return at == address(0) ? predictedTransmitter : at;
     }
 }
 
@@ -62,17 +70,32 @@ contract MockRegistry {
     }
 }
 
-/// @notice Safe 1.4.1's `VERSION`, `nonce` and `getTransactionHash`, the hash written from
-///         Safe's own constants rather than the SDK's library.
+/// @notice A Safe's `VERSION`, `nonce`, `getThreshold`, guard slot and `getTransactionHash`, the hash
+///         written from Safe's own constants rather than the SDK's library. Safe 1.4.1 at nonce 7 unless set.
 contract MockSafe {
     bytes32 private constant DOMAIN_SEPARATOR_TYPEHASH =
         0x47e79534a245952e8b16893a336b85a3d9ea9fa8c573f3d803afb92a79469218;
     bytes32 private constant SAFE_TX_TYPEHASH = 0xbb8310d486368db6bd6f849402fdd73ad53d316b5a4b2644ad6efe0f941286d8;
+    bytes32 private constant GUARD_STORAGE_SLOT = 0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8;
 
-    string public constant VERSION = "1.4.1";
+    string public VERSION = "1.4.1";
     uint256 public nonce = 7;
+    uint256 public getThreshold = 1;
+    address public guard;
 
     receive() external payable {}
+
+    function configure(string memory version, uint256 nonce_, uint256 threshold, address guard_) external {
+        VERSION = version;
+        nonce = nonce_;
+        getThreshold = threshold;
+        guard = guard_;
+    }
+
+    function getStorageAt(uint256 offset, uint256 length) external view returns (bytes memory) {
+        require(offset == uint256(GUARD_STORAGE_SLOT) && length == 1);
+        return abi.encode(guard);
+    }
 
     function getTransactionHash(
         address to,

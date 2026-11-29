@@ -6,7 +6,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import {
   type AuthorityGraph, type AuthorityRelayPlan, type NestedSafeApproval, AuthoritySource, authorityExecution, authorityGraphHash, buildAuthorityProposal, buildAuthorityRelayBatch,
-  buildAuthorityRelayProposal, encodeEvm, planAuthorityCatchUp, planAuthorityProposal, prepareAuthorityExecution, staleAuthorityChildren, safeMessageHash, safeTxHashes, scaffoldAuthorityRelay, scaffoldAuthorityRelayBatch,
+  buildAuthorityRelayProposal, encodeEvm, planAuthorityCatchUp, planAuthorityProposal, prepareAuthorityExecution, staleAuthorityChildren, safeMessageHash, safeTxHashes,
   signedDispatchTx, signedReceiverAbi, signedTransmitterAbi, sourceAuthorityGuardAbi, submitAuthorityBatchCalldata,
 } from "../src/index.js";
 
@@ -162,13 +162,6 @@ describe("authority updates", () => {
     });
     expect(decodeFunctionData({ abi: signedReceiverAbi, data: submitAuthorityBatchCalldata(plan.updates) }).args)
       .toEqual([[first.bytes, second.bytes]]);
-    const scaffold = scaffoldAuthorityRelay(plan, {
-      producerRepo: "https://github.com/example/ops", sourceRpcEnv: "SOURCE_RPC_URL",
-      destinationRpcEnv: "BASE_RPC_URL", safeNetwork: "optimism",
-    });
-    expect(scaffold.claim).toContain(safeTxHashes(plan.envelope).safeTxHash);
-    expect(scaffold.source).toContain(first.bytes.slice(2));
-    expect(scaffold.source).not.toContain(second.bytes.slice(2));
     await expect(buildAuthorityRelayBatch([plan, plan], multicall, sourceRpc)).rejects.toThrow("one successor per receiver");
     const anotherReceiver = address(100);
     const other = { ...plan, receiver: anotherReceiver, recipient: encodeEvm(8453n, anotherReceiver) };
@@ -177,14 +170,6 @@ describe("authority updates", () => {
     const decodedBatch = decodeFunctionData({ abi: aggregate, data: batch.tx.data });
     expect(decodedBatch.functionName).toBe("aggregate3Value");
     expect(decodedBatch.args[0].map(({ allowFailure }) => allowFailure)).toEqual([false, false]);
-    const batched = await scaffoldAuthorityRelayBatch([
-      { plan, destinationRpcEnv: "BASE_RPC_URL" },
-      { plan: other, destinationRpcEnv: "BASE_RPC_URL" },
-    ], multicall, sourceRpc, {
-      producerRepo: "https://github.com/example/ops", sourceRpcEnv: "SOURCE_RPC_URL", safeNetwork: "optimism",
-    });
-    expect(batched.safeTxHash).toBe(safeTxHashes(batch).safeTxHash);
-    expect(batched.source).toContain("_writeAuthorityRelayBatch");
     submissions.set(first.head, second.bytes);
     await expect(source.submission(safe, first.head)).rejects.toThrow("wrong Safe transaction hash");
   });

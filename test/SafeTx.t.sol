@@ -5,6 +5,8 @@ import {Test} from "forge-std/Test.sol";
 import {Call} from "@crossecute/protocol/messaging/Call.sol";
 import {CrossecuteScript} from "@crossecute/sdk/CrossecuteScript.sol";
 import {SafeTxHash} from "@crossecute/sdk/SafeTxHash.sol";
+import {SafeChecks} from "@crossecute/sdk/SafeChecks.sol";
+import {ConduitChecks} from "@crossecute/sdk/ConduitChecks.sol";
 import {Plan, SafeTx} from "@crossecute/sdk/Types.sol";
 import {Harness} from "./CrossecuteScript.t.sol";
 import {MockTransceiver, MockTransmitter, MockRegistry, MockSafe, Counter} from "./MockConduit.sol";
@@ -52,7 +54,7 @@ contract SafeTxTest is Test {
         MockRegistry other = new MockRegistry(address(0xD00D), transceiver.messageProvider());
         vm.expectRevert(
             abi.encodeWithSelector(
-                CrossecuteScript.TransceiverNotRegistered.selector, address(transceiver), address(0xD00D)
+                ConduitChecks.TransceiverNotRegistered.selector, address(transceiver), address(0xD00D)
             )
         );
         script.verify(address(other));
@@ -62,7 +64,7 @@ contract SafeTxTest is Test {
         transceiver.setPredictedTransmitter(address(0xD00D));
         vm.expectRevert(
             abi.encodeWithSelector(
-                CrossecuteScript.TransmitterNotFromTransceiver.selector, address(transmitter), address(0xD00D)
+                ConduitChecks.TransmitterNotFromTransceiver.selector, address(transmitter), address(0xD00D)
             )
         );
         script.verify(address(registry));
@@ -70,7 +72,7 @@ contract SafeTxTest is Test {
 
     function test_rejectsATransmitterWithNoCode() public {
         Harness eoa = new Harness(address(0xE0A));
-        vm.expectRevert(abi.encodeWithSelector(CrossecuteScript.NotAConduit.selector, address(0xE0A)));
+        vm.expectRevert(abi.encodeWithSelector(ConduitChecks.NotAConduit.selector, address(0xE0A)));
         eoa.verify(address(registry));
     }
 
@@ -135,7 +137,7 @@ contract SafeTxTest is Test {
 
     function test_rejectsAUsedNonce() public {
         Plan memory p = _planned(1);
-        vm.expectRevert(abi.encodeWithSelector(CrossecuteScript.SafeNonceUsed.selector, 6, 7));
+        vm.expectRevert(abi.encodeWithSelector(SafeChecks.SafeNonceUsed.selector, 6, 7));
         script.safeTx(p, 6);
     }
 

@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 import {Vm} from "forge-std/Vm.sol";
 import {MerklePackage, MerkleEntry, ReceiverNonce, MerklePackages} from "./MerklePackage.sol";
+import {PlanJson} from "./PlanJson.sol";
 
 /// @title MerklePackageJson
 /// @notice Writes a `MerklePackage` as the file `parseMerklePackage` reads in the TypeScript SDK and
@@ -51,21 +52,13 @@ library MerklePackageJson {
             '","calls":"',
             vm.toString(e.leaf.calls),
             '","attributes":',
-            _bytesArray(e.leaf.attributes),
+            PlanJson.bytesArray(e.leaf.attributes),
             ',"hash":"',
             vm.toString(e.hash),
             '","proof":',
             _wordArray(e.proof),
             "}"
         );
-    }
-
-    function _bytesArray(bytes[] memory items) private pure returns (string memory json) {
-        json = "[";
-        for (uint256 i; i < items.length; ++i) {
-            json = string.concat(json, i == 0 ? '"' : ',"', vm.toString(items[i]), '"');
-        }
-        json = string.concat(json, "]");
     }
 
     function _wordArray(bytes32[] memory items) private pure returns (string memory json) {

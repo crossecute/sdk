@@ -434,7 +434,7 @@ export async function buildAuthorityRelayProposal({
   transmitter: Address;
   recipient: Hex;
   attributes: readonly Hex[];
-  update: PublishedAuthority;
+  update: Pick<PublishedAuthority, "bytes">;
   blockNumber: bigint;
   quoteAccount?: Address;
 }): Promise<SafeTxEnvelope> {
@@ -535,16 +535,28 @@ export async function buildAuthorityRelayBatch(
     if (receivers.has(key)) throw new Error("batch must have at most one successor per receiver");
     receivers.add(key);
   }
-  const calls = [];
-  let total = 0n;
+  const relays = [];
   for (const { envelope: { tx }, recipient, attributes, update } of plans) {
-    const relay = await buildAuthorityRelayProposal({
+    relays.push(await buildAuthorityRelayProposal({
       rpc, chainId, safe, nonce, transmitter: tx.to, recipient, attributes, update,
       blockNumber: sourceBlock, quoteAccount: multicall,
-    });
-    total += relay.tx.value;
-    calls.push({ target: relay.tx.to, value: relay.tx.value, callData: relay.tx.data, allowFailure: false });
+    }));
   }
+  return authorityRelayBatchEnvelope(multicall, relays);
+}
+
+/**
+ * One Safe CALL to Multicall3's `aggregate3Value` carrying each relay's call and value, none allowed to
+ * fail. Each relay must have been quoted with `quoteAccount: multicall` and share the Safe, chain and nonce.
+ */
+export function authorityRelayBatchEnvelope(multicall: Address, relays: readonly SafeTxEnvelope[]): SafeTxEnvelope {
+  if (!relays.length) throw new Error("no authority relay plans");
+  const { chainId, safe, tx: { nonce } } = relays[0];
+  if (relays.some((r) => r.chainId !== chainId || !isAddressEqual(r.safe, safe) || r.tx.nonce !== nonce)) {
+    throw new Error("relay proposals must share a source Safe, nonce and block");
+  }
+  const calls = relays.map(({ tx }) => ({ target: tx.to, value: tx.value, callData: tx.data, allowFailure: false }));
+  const total = relays.reduce((sum, { tx }) => sum + tx.value, 0n);
   const data = encodeFunctionData({ abi: multicallAbi, functionName: "aggregate3Value", args: [calls] });
   return signedDispatchTx(chainId, safe, multicall, nonce, data, total);
 }

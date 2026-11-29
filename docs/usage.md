@@ -226,6 +226,9 @@ A Safe-signed dispatch transaction is signed with the SDK instead:
 `crossecute signed-propose` and `signed-confirm` with `--attest attest.toml --producer <repo>@<commit>`
 run the same claim and then show the destination execution notice, which `attest.sh --attest` does not
 ([Propose, confirm and export through Safe Queue](#propose-confirm-and-export-through-safe-queue)).
+For signed sends, `registerRoot`, signed bootstraps and authority relays, `crossecute scaffold` writes
+the input and claim for the SDK's own producer scripts
+([Scaffold a proposal for Forge Attest](#scaffold-a-proposal-for-forge-attest)).
 
 `out/example-plan.json` is unclaimed because Forge Attest claims only Safe transactions. The plan
 does not need its own attestation: `crossecute check` requires each call to encode its batch's
@@ -241,7 +244,8 @@ crossecute check out/example-plan.json out/example-safe-tx.json --safe-tx-hash 0
 In an npm-based producer repository, set `producer_setup` to `npm ci --ignore-scripts`.
 
 `pnpm run test:attest` runs Forge Attest v1.4.1's own reader and hash derivation over the
-typed data the tests write, and checks the hash matches the SDK's. It fetches the commit pinned
+typed data the tests write, including what each proposal script writes in its tests,
+and checks the hash matches the SDK's. It fetches the commit pinned
 in `ts/src/forgeAttest.ts`, the one the signing commands run.
 
 ## TypeScript
@@ -290,7 +294,8 @@ SDK's MultiSendCallOnly table, and the TypeScript tests check their copies again
 TypeScript tests also read files the Foundry tests write under `out/`, so run `forge test`
 first.
 
-`forge test` runs against test doubles (`test/MockConduit.sol`, `test/MockLz.sol`) and needs no
+`forge test` runs against test doubles (`test/MockConduit.sol`, `test/MockLz.sol`,
+`test/MockSigned.sol`) and needs no
 RPC. The fork suite in `fork/` runs the same SDK code against real contracts: the live Safe
 factories and singletons, LayerZero's EndpointV2 and send libraries, and Arachnid's factory on
 pinned forks of Ethereum, Base, Arbitrum and Fraxtal. Nothing of Crossecute's is deployed yet, so
@@ -406,42 +411,50 @@ the update on provider delivery. Use `authorityRelayDelivered` to check the expe
 receiver head and graph hash. Re-plan after delivery for each remaining update. A
 source relay receipt alone does not establish destination delivery. Direct submitters can
 encode an ordered, atomic destination batch with `submitAuthorityBatchCalldata`. For independent
-receivers, `scaffoldAuthorityRelayBatch` generates a single Safe proposal using a CALL to
-Multicall3 with one successor per receiver. The batch pins the exact native value of each
-call, and the generated script rejects relays that differ in source chain, Safe or nonce.
-Requote if provider fees change before execution.
+receivers, `buildAuthorityRelayBatch` builds a single Safe proposal using a CALL to Multicall3's
+`aggregate3Value` with one successor per receiver, each quoted as the multicall. The batch pins
+the exact native value of each call. Requote if provider fees change before execution.
 
-Run `crossecute authority-relay relay-config.json relay-files` to generate a Forge producer
-script and an `attest.toml` for the next relay proposal. Set the named RPC environment
-variables and provide this configuration with your own chain state and addresses.
+`crossecute scaffold authority-relay relay-config.json proposals/relay-42` plans the next update
+for each listed receiver and writes the input and claim for one relay proposal, as described in
+[Scaffold a proposal for Forge Attest](#scaffold-a-proposal-for-forge-attest). Set the named RPC
+environment variables and provide this configuration with your own chain state and addresses:
 
 ```json
 {
+  "producerRepo": "https://github.com/your-organization/ops",
+  "safeNetwork": "ethereum",
   "sourceRpcEnv": "MAINNET_RPC_URL",
-  "destinationRpcEnv": "BASE_RPC_URL",
   "sourceBlock": "22000000",
-  "destinationBlock": "27000000",
-  "guardFromBlock": "21000000",
-  "guard": "0x0000000000000000000000000000000000000001",
   "safe": "0x0000000000000000000000000000000000000002",
   "nonce": "42",
-  "transmitter": "0x0000000000000000000000000000000000000003",
-  "receiver": "0x0000000000000000000000000000000000000004",
-  "attributes": [],
-  "producerRepo": "https://github.com/your-organization/ops",
-  "safeNetwork": "ethereum"
+  "registry": "0x0000000000000000000000000000000000000001",
+  "guardFromBlock": "21000000",
+  "relays": [
+    {
+      "destinationRpcEnv": "BASE_RPC_URL",
+      "destinationBlock": "27000000",
+      "transmitter": "0x0000000000000000000000000000000000000003",
+      "receiver": "0x0000000000000000000000000000000000000004",
+      "attributes": []
+    }
+  ]
 }
 ```
 
-Put the generated `script/RelayAuthority.s.sol` in the ops repo with the SDK and Forge
-installed, commit it, and set `producer_commit` in the generated claim to that commit.
-The generated setup command assumes a pnpm lockfile. Set `producer_setup` to the ops repo's
-dependency installation command if it uses a different package manager.
-The script checks the selected receiver head and graph hash at the pinned destination
-block and reproduces the source fee quote and Safe transaction on the pinned source fork.
-Forge Attest checks the regenerated Safe transaction hash. Run the claim using the
-normal Forge Attest signing flow. Check the live destination head again before sending
-a later relay.
+The source authority guard is the Safe's installed transaction guard, read at `sourceBlock`.
+With one relay the proposal is a CALL to its transmitter. Add `"multicall": "<Multicall3>"` to
+batch several receivers, one successor each, through `aggregate3Value`. A receiver that is
+already current is left out. On the pinned source fork, `AuthorityRelayScript` checks that the
+registry places each transmitter, and that each submission is the direct successor of the
+receiver's head: its signed transaction, decoded as the receiver decodes it (the guard's
+`selectAuthority`, or the ownership batch for the transmitter's owner Safe), names that head as its
+predecessor and the submitted graph's hash as the new one. It re-quotes each fee with
+`quoteAuthority` as the account that calls the transmitter, which also requires the submission to
+be the guard's publication, and checks each receiver's selected head and graph hash at its
+`destinationBlock` on the RPC its `destinationRpcEnv` names. A relay has no unsigned bundle: owners
+sign it with Forge Attest's own `--attest` flow. Check the live destination head again before
+sending a later relay.
 
 ### Standalone sends and direct delivery
 
@@ -593,7 +606,10 @@ a tree over several receivers) and checks the protocol guard's cast-computed thr
 leaf hashes. TypeScript builds the same trees and compares every encoded leaf, hash, root and proof.
 `test/MerklePackageJson.t.sol` writes `vectors/merkle-package-guard5.json` and
 `vectors/merkle-package-multi.json` with `MerklePackageJson`; TypeScript parses and verifies each file
-and re-serializes it to the same bytes.
+and re-serializes it to the same bytes. `test/ProposalScripts.t.sol` and `test/AuthorityRelayScript.t.sol`
+run each proposal script on an input against mocks and write `vectors/scaffold-<kind>.json` with the input,
+the mocked chain reads and the derived hash; TypeScript re-serializes the input to the same bytes and
+derives the same hash from the same reads.
 
 ### Merkle package and delivery bundle
 
@@ -642,9 +658,106 @@ integers, lowercase hex, `version: 1`). `MerklePackages.publishLeavesCalldata(pk
 `publishLeaves` calldata. As with `CrossecuteScript`, a receiver that is not yet deployed meets no code
 in simulation, so a callback into it that it would refuse succeeds there.
 
+### Scaffold a proposal for Forge Attest
+
+`crossecute scaffold <kind> <config.json> <directory>` writes `<directory>/input.json` and
+`<directory>/attest.toml` for one Safe proposal, and for `signed-send` and `register-root` the
+unsigned delivery bundle `<directory>/unsigned-bundle.json` that `signed-propose` takes. Run it from the root of an ops repo that installs
+the SDK under `node_modules`. The directory must not exist yet, so each proposal gets its own and
+several can sit in one repo. The claim runs the SDK's producer script for the kind,
+`node_modules/@crossecute/sdk/contracts/<Script>.sol`, on a fork of the Safe's chain at
+`sourceBlock`. The script reads the input path from `CROSSECUTE_INPUT`, which the claim sets in
+`[run.env]`, derives the Safe transaction from the input and the fork's state, and writes Forge
+Attest's `safe-eip712` input to `out/<directory>/input.safe-tx.json`. The scaffold writes no Solidity.
+
+The input holds only what chain state cannot supply. Everything else is read on the pinned fork,
+so the attestation shows the transaction follows from the reviewed input at that block:
+
+| Kind | Script | From the input | From the pinned fork |
+| --- | --- | --- | --- |
+| `signed-send` | `SignedSendScript` | destination chain, calls, attributes, fee buffer | recipient (`recipientOn`, so the destination must be bootstrapped), fee (`quoteMessageSigned`), transmitter balance |
+| `register-root` | `RegisterRootScript` | Merkle package: leaves and receiver nonces | the root is rebuilt from the leaves; the guard must have published it and the transmitter must not have registered it |
+| `signed-bootstrap` | `SignedBootstrapScript` | destination chain, setup calls, attributes, fee buffer, authority graph | the Safe's guard, its selected update head, a graph hash equal to the selection, an unbootstrapped destination, fee (`quoteBootstrap`), transmitter balance |
+| `authority-relay` | `AuthorityRelayScript` | per receiver: transmitter, destination block and RPC name, expected head and graph hash, recipient, published submission, attributes; optional multicall | the submission's predecessor and new graph hash, decoded from its signed transaction; each fee (`quoteAuthority`, which also requires the guard's publication); each receiver's selection on its destination fork |
+
+Every script checks the chain id, that the Safe has not spent the nonce, that the Safe's own
+`getTransactionHash` agrees with the SDK's hash, and that the input's `registry` places every
+transmitter the input names, as `CrossecuteScript` checks its conduit. The three signed kinds also
+require Safe 1.5.0 and a transmitter in signed mode owned by the Safe. Signed sends and bootstraps
+are paid from the transmitter's balance, so their `value` tops it up to the quoted fee plus
+`feeBufferBps` (default 1000, 10%), and is zero when the balance already covers that.
+
+The send quote runs before anyone signs, so it prices `threshold` EOA-length signatures (65 bytes
+each, read from the Safe) and no nested approvals. A quorum that signs through nested Safes sends
+more bytes than that: contract signatures and the approval evidence collected for each nested
+Safe. `feeBufferBps` must cover the difference, so set it higher for such a quorum. The scripts do
+not simulate the calls on the destination,
+and `register-root` keeps the package's recorded receiver nonces rather than reading them again.
+
+The input file is compact JSON with decimal-string integers, checksummed addresses and lowercase
+hex. Each script re-serializes what it parsed and refuses any other text, so what reviewers read is
+exactly what the script used. Re-run the scaffold rather than editing an input by hand.
+
+Every config names the claim and the Safe: `producerRepo`, `safeNetwork`, `sourceRpcEnv`,
+`sourceBlock`, `safe`, `nonce` and `registry` (the Crossecute registry on the Safe's chain), with optional `producerCommit` and `producerSetup` (default
+`pnpm install --frozen-lockfile --ignore-scripts`; use `npm ci --ignore-scripts` in an npm repo).
+The CLI reads the chain id from the `sourceRpcEnv` RPC. The kinds add:
+
+- `signed-send`: `transmitter`, `destinationChainId`, `calls` (`[{"target", "value", "data"}]`),
+  `attributes`, and optional `feeBufferBps`.
+- `register-root`: `transmitter` and `merkle`, the path of the package file `serializeMerklePackage`
+  or `MerklePackageScript._writeMerklePackage` writes. Publish the leaves before `sourceBlock`.
+- `signed-bootstrap`: `transmitter`, `destinationChainId`, `setupCalls`, `attributes`,
+  `guardFromBlock` (the earliest block the guard could have executed, for recovering the selected
+  graph), and optional `feeBufferBps`.
+- `authority-relay`: as in [Authority catch-up with Forge Attest](#authority-catch-up-with-forge-attest).
+
+```json
+{
+  "producerRepo": "https://github.com/your-organization/ops",
+  "safeNetwork": "ethereum",
+  "sourceRpcEnv": "MAINNET_RPC_URL",
+  "sourceBlock": "22000000",
+  "safe": "0x0000000000000000000000000000000000000002",
+  "nonce": "42",
+  "registry": "0x0000000000000000000000000000000000000001",
+  "transmitter": "0x0000000000000000000000000000000000000003",
+  "destinationChainId": "8453",
+  "calls": [{ "target": "0x0000000000000000000000000000000000000005", "value": "0", "data": "0xd09de08a" }],
+  "attributes": []
+}
+```
+
+```bash
+crossecute scaffold signed-send send-config.json proposals/send-42
+```
+
+The ops repo needs the [Foundry remappings](#install) and permission to read the inputs and write
+`out`:
+
+```toml
+[profile.default]
+fs_permissions = [{ access = "read", path = "./proposals" }, { access = "write", path = "./out" }]
+```
+
+The CLI prints the `forge script` command that reproduces the output locally. Run it, commit
+`input.json` and `attest.toml`, set `producer_commit` in the claim to that commit, and share
+`unsigned-bundle.json` with the owners, who sign with `signed-propose` and `signed-confirm` and
+`--attest` ([Propose, confirm and export through Safe
+Queue](#propose-confirm-and-export-through-safe-queue)). The bundle hashes to the claim's
+`expected_safe_tx_hash`. A signed bootstrap has no bundle, since a delivery bundle carries only a
+standalone send or a `registerRoot`; its owners sign with Forge Attest's own `--attest` flow, which
+shows no destination notice. In TypeScript, `scaffoldProposal(rpc, input, sourceBlock)` derives the
+envelope from the same reads, and `scaffoldFiles`, `scaffoldClaim` and `scaffoldBundle` write the
+files. `parseScaffoldInput` reads an input back and refuses non-canonical text.
+
+A plain-mode plan keeps its own `CrossecuteScript` producer, as in the [Forge Attest](#forge-attest)
+section.
+
 ### Propose, confirm and export through Safe Queue
 
-Build the standalone or Merkle `envelope` as above and save an unsigned bundle. For a Merkle
+Take the unsigned bundle `crossecute scaffold` writes, or build the standalone or Merkle
+`envelope` as above and save one. For a Merkle
 registration, pass the same `merkle` package to everyone signing so they can inspect the calls
 and verify the root in the queued transaction.
 
@@ -679,17 +792,18 @@ copy of the config on the owner's machine, and continues only if the run attests
 names the pinned producer, and exactly one claim derived the bundle's `safeTxHash`. That claim
 must name the bundle's Safe address and nonce, its domain hash must be the bundle's, and in a
 file with `[[run]]` tables its chain must be the home chain. The command then prints the producer
-repository and commit with the notice. Write the transaction with
-`PlanJson.safeTxTypedData` from a Forge script and set `safe_address` and `safe_nonce` in its
+repository and commit with the notice. `crossecute scaffold` writes such a claim, with the unsigned
+bundle, for a standalone send or a `registerRoot`
+([Scaffold a proposal for Forge Attest](#scaffold-a-proposal-for-forge-attest)); a producer of your own
+writes the transaction with `PlanJson.safeTxTypedData` and sets `safe_address` and `safe_nonce` in its
 claim, as in the [Forge Attest](#forge-attest) example. The run needs `git`, `forge`, `cast`,
 `jq`, `curl`, `sha256sum`, network access and the claim's RPC environment variables. Review the
 producer script at the pinned commit as well: the attestation shows that the transaction is that
 script's output, not that the script is right.
 
 The SDK accepts only a verdict from a run it started. A verdict file is not evidence: anyone can
-write `"attested": true`. Use `--no-attest` for a transaction no Forge script produces, such as
-an envelope built in TypeScript. The owner then relies on reviewing the destination calls in the
-bundle.
+write `"attested": true`. Use `--no-attest` for a transaction no Forge script produces. The owner
+then relies on reviewing the destination calls in the bundle.
 
 The export arguments identify the EOA owners whose signatures form quorum on the target
 receiver. Check the receiver's stored authority before choosing them. Export verifies the
