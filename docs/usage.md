@@ -290,6 +290,42 @@ SDK's MultiSendCallOnly table, and the TypeScript tests check their copies again
 TypeScript tests also read files the Foundry tests write under `out/`, so run `forge test`
 first.
 
+`forge test` runs against test doubles (`test/MockConduit.sol`, `test/MockLz.sol`) and needs no
+RPC. The fork suite in `fork/` runs the same SDK code against real contracts: the live Safe
+factories and singletons, LayerZero's EndpointV2 and send libraries, and Arachnid's factory on
+pinned forks of Ethereum, Base, Arbitrum and Fraxtal. Nothing of Crossecute's is deployed yet, so
+the suite deploys the pinned protocol release into each fork from that release's own build
+artifacts, linking its libraries through Arachnid's factory as the protocol's deploy scripts do.
+`LzReleaseFixture._lzStack` is the one place that deployment happens; once the release is live it
+returns the live addresses instead.
+
+| Test | What it checks against the real contracts |
+| --- | --- |
+| `SafeHashFork.t.sol` | `SafeTxHash`, `_safeTx` and `_writeSafeTx` against `getTransactionHash` of Safes the live factories create, for Safe 1.3.0 (canonical and eip155), 1.4.1 and 1.5.0 with both singletons on each chain (Fraxtal has no 1.5.0). Writes `vectors/safe-fork-<chain>.json`, which `ts/test/safeFork.test.ts` hashes with `safeTxHashes`. |
+| `LzDvnFork.t.sol` | `LzDvn` on all 12 directed launch routes, with the release transceiver and a plain conduit as senders: its verdict agrees with whether the live endpoint quotes, including the Fraxtal DVN pins from `layerzero.toml`. |
+| `PlainConduitFork.t.sol` | `_verifyConduit`, `_receiverOn`, simulation on destination forks and `_plan` for a plain LayerZero conduit owned by a Safe 1.5.0. The Safe executes the plan, and the transmitter must pay exactly the planned fee. |
+| `SignedReceiverFork.t.sol` | A signed conduit from a Safe 1.5.0 running the release `CrossecuteGuard`, bootstrapped to Base. `MerklePackageScript` reads the receiver's `nextNonce` and `submitLeaf` accepts its leaves in order. |
+
+The suite needs crossecute/protocol at `REVISION` from `scripts/sync-protocol.py`, checked out at
+`./protocol` (gitignored) and built, and one archive RPC per chain:
+
+```bash
+git clone https://github.com/crossecute/protocol protocol
+git -C protocol checkout "$(python3 scripts/sync-protocol.py --revision)"
+git -C protocol submodule update --init
+npm --prefix protocol/contracts/evm/npm run build
+(cd protocol/contracts/safe-guard && forge build --skip test --skip script)
+RPC_URL_ETHEREUM=... RPC_URL_BASE=... RPC_URL_ARBITRUM=... RPC_URL_FRAXTAL=... \
+  FOUNDRY_PROFILE=fork forge test
+```
+
+A test whose RPC variable is unset fails; none is skipped. The fork blocks are fixed in
+`fork/LaunchChains.sol`. The `fork` workflow (`.github/workflows/fork.yml`) runs the suite on pull
+requests, on pushes to `main` and daily, with the
+RPCs from the repository variables `PROVIDER_FORK_ETH_RPC_URL`, `PROVIDER_FORK_BASE_RPC_URL`,
+`PROVIDER_FORK_ARBITRUM_RPC_URL` and `PROVIDER_FORK_FRAXTAL_RPC_URL`, and fails if the run changes
+`vectors/`.
+
 ## Safe-signed dispatch
 
 The signed API targets `@crossecute/protocol` 0.4.0. It includes `SafeTxEvidence { signedSafeTx,

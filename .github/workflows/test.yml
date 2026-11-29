@@ -29,6 +29,8 @@ jobs:
 
       - run: forge fmt --check
 
+      - run: forge fmt --check fork
+
       # The TypeScript tests read the files forge test writes under out/ and vectors/.
       - run: forge test
 
