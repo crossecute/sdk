@@ -11,9 +11,6 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        manager: [pnpm, npm]
     steps:
       # Actions pinned by commit: a moved tag would change what runs against this repo.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,13 +24,8 @@ jobs:
           node-version: 26
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: matrix.manager == 'pnpm'
 
       - run: pnpm install --frozen-lockfile --ignore-scripts
-        if: matrix.manager == 'pnpm'
-
-      - run: npm ci --ignore-scripts
-        if: matrix.manager == 'npm'
 
       - run: forge fmt --check
 
@@ -43,11 +35,11 @@ jobs:
       # Fails if forge test rewrote a committed vector, which means the two languages drifted.
       - run: git diff --exit-code vectors/
 
-      - run: ${{ matrix.manager }} run test:ts
+      - run: pnpm run test:ts
 
-      - run: ${{ matrix.manager }} run typecheck
+      - run: pnpm run typecheck
 
-      - run: ${{ matrix.manager }} run build
+      - run: pnpm run build
 
       - name: Check the README example
         run: |
@@ -55,10 +47,8 @@ jobs:
           grep -Fx -- "$(tail -n 1 <<< "$output")" README.md
 
       - run: scripts/check-consumer.sh
-        if: matrix.manager == 'pnpm'
 
       - run: scripts/check-forge-attest.sh
-        if: matrix.manager == 'pnpm'
 
   # The pin is the commit used to build the protocol package. This fails if the generated ABIs, authority vectors or
   # OFT pins differ from what that commit produces, or the OFT vectors differ from what its contracts compute.

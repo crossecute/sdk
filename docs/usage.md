@@ -265,10 +265,8 @@ pnpm run typecheck
 pnpm run test:attest  # needs network access, jq and cast
 ```
 
-For npm, run `npm ci --ignore-scripts` and use `npm test` or `npm run <script>`.
-CI tests both installers. When dependencies change, update both lockfiles with
-`pnpm install --lockfile-only --ignore-scripts` and
-`npm install --package-lock-only --ignore-scripts`.
+`pnpm-lock.yaml` is the only lockfile. When dependencies change, update it with
+`pnpm install --lockfile-only --ignore-scripts`.
 
 `test/Vectors.t.sol` writes `vectors/` from the protocol's own Solidity encoders and the
 SDK's MultiSendCallOnly table, and the TypeScript tests check their copies against it. The
