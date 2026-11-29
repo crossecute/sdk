@@ -8,9 +8,9 @@ address constant ARACHNID = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
 
 /// @notice Reads release artifacts and links them. Each entry point runs in its own call frame, so the
 ///         artifact JSON it loads does not accumulate in the caller's memory, whose cost is quadratic.
-/// @dev A library is read from the artifact compiled from the exact source its caller links: the
-///      safe-guard build compiles the evm libraries twice, under relative and absolute source names,
-///      and the two bytecodes differ, so the name alone does not identify the release's.
+/// @dev The safe-guard build writes each evm library twice, under relative and absolute source names.
+///      The copies' code is identical; their link placeholders hash the source name, so a library is
+///      read from the artifact compiled from the exact source its caller names.
 contract ReleaseArtifacts {
     error ArachnidDeployFailed(address expected);
 
