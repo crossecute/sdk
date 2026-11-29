@@ -1,6 +1,6 @@
 import { type Address, type Hex, concat, encodeFunctionData, getAddress, hashDomain, hashStruct, hashTypedData, numberToHex, padHex } from "viem";
 import { type Plan, requirePlan } from "./plan.js";
-import { bytesHex, uint } from "./json.js";
+import { bytesHex, uint, word } from "./json.js";
 
 /** Safe's EIP-712 `SafeTx`. */
 export type SafeTx = {
@@ -131,9 +131,19 @@ export function multiSendCalldata(calls: readonly { to: Address; value: bigint; 
 /**
  * Throws unless `envelope` is the one Safe transaction that carries `plan`: under the owner
  * Safe's domain on the home chain, with no gas refund, and either the plan's one call directly
- * or all of them through a known MultiSendCallOnly.
+ * or all of them through a known MultiSendCallOnly. With `expectedSafeTxHash` (an attested or
+ * signer-displayed hash), it must also hash to that, which binds the plan's destination calls to it.
  */
-export function requireSafeTx(plan: Plan, envelope: SafeTxEnvelope): void {
+export function requireSafeTx(plan: Plan, envelope: SafeTxEnvelope, expectedSafeTxHash?: Hex): void {
+  requirePlanCarriedBy(plan, envelope);
+  if (expectedSafeTxHash === undefined) return;
+  const { safeTxHash } = safeTxHashes(envelope);
+  if (safeTxHash !== word(expectedSafeTxHash, "expected safeTxHash")) {
+    throw new Error(`the transaction hashes to ${safeTxHash}, not the expected ${expectedSafeTxHash.toLowerCase()}`);
+  }
+}
+
+function requirePlanCarriedBy(plan: Plan, envelope: SafeTxEnvelope): void {
   requirePlan(plan);
   const { tx } = envelope;
   if (envelope.chainId !== plan.homeChainId) throw new Error(`domain chain ${envelope.chainId} is not the plan's ${plan.homeChainId}`);

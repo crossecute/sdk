@@ -10,19 +10,23 @@ import { createPublicClient, formatEther, http } from "viem";
 import { AuthoritySource, planAuthorityCatchUp } from "./authority.js";
 import { scaffoldAuthorityRelay } from "./authorityAttest.js";
 import { parseDeliveryBundle, serializeDeliveryBundle } from "./bundle.js";
-import { address, array, bytesHex, object, uint } from "./json.js";
+import { parseProducerPin } from "./forgeAttest.js";
+import { attestPinned } from "./forgeAttestRunner.js";
+import { address, array, bytesHex, object, uint, word } from "./json.js";
 import { requirePlan, parsePlan } from "./plan.js";
 import { SafeQueue, type SafeQueueSigner } from "./safeQueue.js";
 import { requireSafeTx, parseSafeTxTypedData, safeTxHashes, serializeSafeTxFields } from "./safeTx.js";
 
-const usage = `usage: crossecute check <plan.json> [safe-tx.json]
-       crossecute signed-propose <unsigned-bundle.json> <owner>
-       crossecute signed-confirm <unsigned-bundle.json> <owner>
+const usage = `usage: crossecute check <plan.json> [safe-tx.json [--safe-tx-hash <hash>]]
+       crossecute signed-propose <unsigned-bundle.json> <owner> (--attest <attest.toml> --producer <repo>@<commit> | --no-attest)
+       crossecute signed-confirm <unsigned-bundle.json> <owner> (--attest <attest.toml> --producer <repo>@<commit> | --no-attest)
        crossecute signed-export <unsigned-bundle.json> <owner> [<owner> ...]
        crossecute authority-relay <relay-config.json> <new-output-directory>
 
-check verifies a plain-mode plan and prints the Safe transaction hashes.
-signed-propose and signed-confirm prompt for acknowledgment and sign with a Ledger via cast.
+check verifies a plain-mode plan and prints the Safe transaction hashes. With --safe-tx-hash it also
+fails unless the transaction hashes to that value, such as a claim's attested expected_safe_tx_hash.
+signed-propose and signed-confirm run Forge Attest on the claim (unless --no-attest), refuse unless it
+reproduced the bundle from the --producer you typed, prompt for acknowledgment and sign with a Ledger via cast.
 signed-export prints the bundle with confirmations for the specified destination quorum.
 authority-relay scaffolds a Forge Attest Safe proposal for the receiver's next authority update.
 
@@ -50,15 +54,33 @@ async function signedQueue(command: string, draftPath: string, owners: string[])
     process.stdout.write(serializeDeliveryBundle(await queue.exportBundle(draft, owners.map((owner) => address(owner, "owner")))));
     return;
   }
-  if (owners.length !== 1) throw new Error(usage);
+  const [owner, ...flags] = owners;
+  let attest: SafeQueueSigner["attest"] = null;
+  if (!(flags.length === 1 && flags[0] === "--no-attest")) {
+    const options = new Map<string, string>();
+    for (let i = 0; i < flags.length; i += 2) {
+      const [name, value] = [flags[i], flags[i + 1]];
+      if (!["--attest", "--producer"].includes(name) || !value || options.has(name)) throw new Error(usage);
+      options.set(name, value);
+    }
+    const config = options.get("--attest");
+    const pin = options.get("--producer");
+    if (!config || !pin) throw new Error(usage);
+    const producer = parseProducerPin(pin);
+    attest = { producer, run: () => attestPinned(config, producer) };
+  }
+  if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error("signing requires an interactive terminal");
   const signer: SafeQueueSigner = {
-    address: address(owners[0], "owner"),
-    async acknowledge(notice, verifiedDraft) {
-      if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error("signing requires an interactive terminal");
+    address: address(owner, "owner"),
+    attest,
+    async acknowledge(notice, verifiedDraft, producer) {
       const prompt = createInterface({ input: process.stdin, output: process.stderr });
       try {
         console.error(`Safe ${verifiedDraft.safe} on chain ${verifiedDraft.homeChainId}`);
         console.error(`Safe transaction ${verifiedDraft.safeTxHash}`);
+        console.error(producer
+          ? `Forge Attest reproduced it from ${producer.repo} at ${producer.commit}`
+          : "Not attested: signing with --no-attest");
         console.error(`Review the destination calls in ${draftPath} before signing.\n\n${notice}\n`);
         return await prompt.question("Type I AGREE to continue with signing: ") === "I AGREE";
       } finally {
@@ -71,7 +93,7 @@ async function signedQueue(command: string, draftPath: string, owners: string[])
   console.log(hash);
 }
 
-function check(planPath: string, safeTxPath?: string): void {
+function check(planPath: string, safeTxPath?: string, expectedSafeTxHash?: string): void {
   const plan = parsePlan(readFileSync(planPath, "utf8"));
   requirePlan(plan);
   console.log(
@@ -84,7 +106,7 @@ function check(planPath: string, safeTxPath?: string): void {
   if (!safeTxPath) return;
 
   const envelope = parseSafeTxTypedData(readFileSync(safeTxPath, "utf8"));
-  requireSafeTx(plan, envelope);
+  requireSafeTx(plan, envelope, expectedSafeTxHash === undefined ? undefined : word(expectedSafeTxHash, "--safe-tx-hash"));
   const { domainHash, messageHash, safeTxHash } = safeTxHashes(envelope);
   console.log(`Safe transaction at nonce ${envelope.tx.nonce}${envelope.tx.operation === 1 ? " through MultiSendCallOnly" : ""}`);
   console.log(`  domain hash:  ${domainHash}`);
@@ -145,6 +167,7 @@ async function main([command, path, ...args]: string[]): Promise<void> {
   if (!path) throw new Error(usage);
   if (command === "authority-relay" && args.length === 1) return authorityRelay(path, args[0]);
   if (command === "check" && args.length <= 1) return check(path, args[0]);
+  if (command === "check" && args.length === 3 && args[1] === "--safe-tx-hash") return check(path, args[0], args[2]);
   if (["signed-propose", "signed-confirm", "signed-export"].includes(command)) return signedQueue(command, path, args);
   throw new Error(usage);
 }

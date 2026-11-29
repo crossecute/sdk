@@ -4,14 +4,17 @@
 # Needs git, jq, cast and network access to clone Forge Attest.
 set -euo pipefail
 
-# v1.4.0.
-commit=9e76385ac2f96f171ceb9391cf9e8298e2d408cf
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# The Forge Attest version the SDK exports, read from ts/src/forgeAttest.ts.
+pin() { sed -n "s/^export const $1 = \"\(.*\)\";$/\1/p" "$root/ts/src/forgeAttest.ts"; }
+repo="$(pin FORGE_ATTEST_REPO)"
+commit="$(pin FORGE_ATTEST_COMMIT)"
+[[ "$repo" == https://* && "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "Forge Attest pin not found in ts/src/forgeAttest.ts" >&2; exit 1; }
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 git -C "$work" init -q
-git -C "$work" fetch -q --depth 1 https://github.com/crossecute/forge-attest "$commit"
+git -C "$work" fetch -q --depth 1 "$repo" "$commit"
 git -C "$work" checkout -q FETCH_HEAD
 
 for name in test test-authority-relay test-authority-relay-batch; do
