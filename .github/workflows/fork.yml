@@ -1,0 +1,81 @@
+name: fork
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # A daily run reports an RPC that stops serving the pinned blocks before a pull request meets it.
+  schedule:
+    - cron: "17 5 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  # fork/ against live Safe, LayerZero and Arachnid contracts on pinned launch-chain forks, with
+  # Crossecute's contracts deployed into each fork from the pinned protocol release's build. Needs
+  # archive RPCs for the four chains; it fails when one is unset.
+  fork:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - id: pin
+        run: echo "revision=$(python3 scripts/sync-protocol.py --revision)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: crossecute/protocol
+          ref: ${{ steps.pin.outputs.revision }}
+          path: protocol
+          submodules: true
+          persist-credentials: false
+
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: v1.8.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - run: npm --prefix npm run build
+        working-directory: protocol/contracts/evm
+
+      # The guard's separate Cancun via-IR build, which also writes the policy engine's AllowPolicy.
+      - run: forge build --skip test --skip script
+        working-directory: protocol/contracts/safe-guard
+
+      - name: Require the fork RPC variables
+        run: |
+          for name in RPC_URL_ETHEREUM RPC_URL_BASE RPC_URL_ARBITRUM RPC_URL_FRAXTAL; do
+            if [[ -z "${!name}" ]]; then echo "::error::$name is unset: set the repository variable"; exit 1; fi
+          done
+        env:
+          RPC_URL_ETHEREUM: ${{ vars.PROVIDER_FORK_ETH_RPC_URL }}
+          RPC_URL_BASE: ${{ vars.PROVIDER_FORK_BASE_RPC_URL }}
+          RPC_URL_ARBITRUM: ${{ vars.PROVIDER_FORK_ARBITRUM_RPC_URL }}
+          RPC_URL_FRAXTAL: ${{ vars.PROVIDER_FORK_FRAXTAL_RPC_URL }}
+
+      # Fork state at a pinned block never changes, so Forge's RPC cache is keyed on the blocks.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.foundry/cache/rpc
+          key: fork-rpc-${{ hashFiles('fork/LaunchChains.sol') }}
+
+      - run: forge test
+        env:
+          FOUNDRY_PROFILE: fork
+          RPC_URL_ETHEREUM: ${{ vars.PROVIDER_FORK_ETH_RPC_URL }}
+          RPC_URL_BASE: ${{ vars.PROVIDER_FORK_BASE_RPC_URL }}
+          RPC_URL_ARBITRUM: ${{ vars.PROVIDER_FORK_ARBITRUM_RPC_URL }}
+          RPC_URL_FRAXTAL: ${{ vars.PROVIDER_FORK_FRAXTAL_RPC_URL }}
+
+      # Fails if the fork run rewrote or added a Safe vector, which means a live hash moved away from
+      # what the TypeScript tests check.
+      - run: test -z "$(git status --porcelain vectors/)" || { git status --porcelain vectors/; exit 1; }
