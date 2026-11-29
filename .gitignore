@@ -5,3 +5,4 @@ dist/
 broadcast/
 .env
 .env.*
+package-lock.json
