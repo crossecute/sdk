@@ -1,34 +1,36 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { promisify } from "node:util";
 import { createPublicClient, formatEther, http } from "viem";
-import { AuthoritySource, planAuthorityCatchUp } from "./authority.js";
-import { scaffoldAuthorityRelay } from "./authorityAttest.js";
 import { parseDeliveryBundle, serializeDeliveryBundle } from "./bundle.js";
 import { parseProducerPin } from "./forgeAttest.js";
 import { attestPinned } from "./forgeAttestRunner.js";
-import { address, array, bytesHex, object, uint, word } from "./json.js";
+import { address, bytesHex, word } from "./json.js";
 import { requirePlan, parsePlan } from "./plan.js";
 import { SafeQueue, type SafeQueueSigner } from "./safeQueue.js";
 import { requireSafeTx, parseSafeTxTypedData, safeTxHashes, serializeSafeTxFields } from "./safeTx.js";
+import { scaffoldFromConfig } from "./scaffoldConfig.js";
 
 const usage = `usage: crossecute check <plan.json> [safe-tx.json [--safe-tx-hash <hash>]]
        crossecute signed-propose <unsigned-bundle.json> <owner> (--attest <attest.toml> --producer <repo>@<commit> | --no-attest)
        crossecute signed-confirm <unsigned-bundle.json> <owner> (--attest <attest.toml> --producer <repo>@<commit> | --no-attest)
        crossecute signed-export <unsigned-bundle.json> <owner> [<owner> ...]
-       crossecute authority-relay <relay-config.json> <new-output-directory>
+       crossecute scaffold <signed-send|register-root|signed-bootstrap|authority-relay> <config.json> <new-directory>
 
 check verifies a plain-mode plan and prints the Safe transaction hashes. With --safe-tx-hash it also
 fails unless the transaction hashes to that value, such as a claim's attested expected_safe_tx_hash.
 signed-propose and signed-confirm run Forge Attest on the claim (unless --no-attest), refuse unless it
 reproduced the bundle from the --producer you typed, prompt for acknowledgment and sign with a Ledger via cast.
 signed-export prints the bundle with confirmations for the specified destination quorum.
-authority-relay scaffolds a Forge Attest Safe proposal for the receiver's next authority update.
+scaffold reads chain state at the config's sourceBlock and writes <new-directory>/input.json and
+<new-directory>/attest.toml, a Forge Attest claim on the SDK's producer script for that kind, which
+derives the Safe transaction from the input on the pinned fork. For signed-send and register-root it
+also writes <new-directory>/unsigned-bundle.json for signed-propose. Run it from the ops repo's root.
 
 Set SAFE_API_KEY to authenticate requests to Safe Queue.`;
 
@@ -114,58 +116,17 @@ function check(planPath: string, safeTxPath?: string, expectedSafeTxHash?: strin
   console.log(`  safeTxHash:   ${safeTxHash}`);
 }
 
-async function authorityRelay(configPath: string, directory: string): Promise<void> {
-  const config = object(JSON.parse(readFileSync(configPath, "utf8")), [
-    "sourceRpcEnv", "destinationRpcEnv", "sourceBlock", "destinationBlock", "guardFromBlock", "guard",
-    "safe", "nonce", "transmitter", "receiver", "attributes", "producerRepo", "safeNetwork",
-  ], "relay config");
-  const { sourceRpcEnv, destinationRpcEnv, producerRepo, safeNetwork } = config;
-  if (typeof sourceRpcEnv !== "string" || typeof destinationRpcEnv !== "string" ||
-      typeof producerRepo !== "string" || typeof safeNetwork !== "string") {
-    throw new Error("expected RPC environment names, producerRepo, and safeNetwork as strings");
-  }
-  function client(rpcEnv: string) {
-    if (!/^[A-Z_][A-Z0-9_]*$/.test(rpcEnv)) throw new Error("invalid RPC environment variable name");
+async function scaffold(kind: string, configPath: string, directory: string): Promise<void> {
+  await scaffoldFromConfig(kind, JSON.parse(readFileSync(configPath, "utf8")), directory, (rpcEnv) => {
     const url = process.env[rpcEnv];
     if (!url) throw new Error(`${rpcEnv} is required`);
     return createPublicClient({ transport: http(url) });
-  }
-
-  const sourceRpc = client(sourceRpcEnv), receiverRpc = client(destinationRpcEnv);
-  const [sourceId, destinationId] = await Promise.all([sourceRpc.getChainId(), receiverRpc.getChainId()]);
-  const source = new AuthoritySource(
-    sourceRpc, BigInt(sourceId), address(config.guard, "guard"),
-    uint(config.sourceBlock, "sourceBlock"), uint(config.guardFromBlock, "guardFromBlock"),
-  );
-  const plan = await planAuthorityCatchUp({
-    source, sourceRpc, receiverRpc, destinationChainId: BigInt(destinationId),
-    destinationBlock: uint(config.destinationBlock, "destinationBlock"),
-    safe: address(config.safe, "safe"), nonce: uint(config.nonce, "nonce"),
-    transmitter: address(config.transmitter, "transmitter"), receiver: address(config.receiver, "receiver"),
-    attributes: array(config.attributes, "attributes").map((value, i) => bytesHex(value, `attributes[${i}]`)),
   });
-  if (plan.status === "current") {
-    console.log(`Receiver is current at ${plan.destination.updateHead}.`);
-    return;
-  }
-  const artifact = scaffoldAuthorityRelay(plan, { sourceRpcEnv, destinationRpcEnv, producerRepo, safeNetwork });
-  await mkdir(directory);
-  try {
-    await mkdir(join(directory, "script"));
-    await writeFile(join(directory, artifact.scriptPath), artifact.source, { flag: "wx" });
-    await writeFile(join(directory, "attest.toml"), artifact.claim, { flag: "wx" });
-  } catch (error) {
-    await rm(directory, { recursive: true, force: true });
-    throw error;
-  }
-  console.log(`Prepared the next of ${plan.updates.length} authority updates.`);
-  console.log(`Receiver head after delivery: ${plan.expected.updateHead}`);
-  console.log(`Safe transaction hash: ${artifact.safeTxHash}`);
 }
 
 async function main([command, path, ...args]: string[]): Promise<void> {
   if (!path) throw new Error(usage);
-  if (command === "authority-relay" && args.length === 1) return authorityRelay(path, args[0]);
+  if (command === "scaffold" && args.length === 2) return scaffold(path, args[0], args[1]);
   if (command === "check" && args.length <= 1) return check(path, args[0]);
   if (command === "check" && args.length === 3 && args[1] === "--safe-tx-hash") return check(path, args[0], args[2]);
   if (["signed-propose", "signed-confirm", "signed-export"].includes(command)) return signedQueue(command, path, args);

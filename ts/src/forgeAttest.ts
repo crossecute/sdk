@@ -9,8 +9,8 @@ export const FORGE_ATTEST_COMMIT = "ac95bde3d0bf30530bf0140e63f69887bf663720";
 /** A producer repository and full commit, as `attest.toml` and a verdict name them. */
 export type AttestedProducer = { repo: string; commit: string };
 
-// attest.sh accepts SHA-1 and SHA-256 object names.
-const commitPattern = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
+/** A full producer commit as attest.sh accepts it: a SHA-1 or SHA-256 object name. */
+export const commitPattern = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** Parses the owner's `<repo>@<commit>` pin. The repo may itself contain `@`, so the last one splits. */
 export function parseProducerPin(pin: string): AttestedProducer {
