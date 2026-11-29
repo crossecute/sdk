@@ -6,3 +6,5 @@ broadcast/
 .env
 .env.*
 package-lock.json
+# crossecute/protocol at the pinned revision, for the fork suite (docs/usage.md, Development).
+protocol/
