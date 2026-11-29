@@ -294,7 +294,8 @@ SDK's MultiSendCallOnly table, and the TypeScript tests check their copies again
 TypeScript tests also read files the Foundry tests write under `out/`, so run `forge test`
 first.
 
-`forge test` runs against test doubles (`test/MockConduit.sol`, `test/MockLz.sol`) and needs no
+`forge test` runs against test doubles (`test/MockConduit.sol`, `test/MockLz.sol`,
+`test/MockSigned.sol`) and needs no
 RPC. The fork suite in `fork/` runs the same SDK code against real contracts: the live Safe
 factories and singletons, LayerZero's EndpointV2 and send libraries, and Arachnid's factory on
 pinned forks of Ethereum, Base, Arbitrum and Fraxtal. Nothing of Crossecute's is deployed yet, so
