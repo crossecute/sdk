@@ -61,6 +61,14 @@ const bootstrapType = [{ type: "tuple", components: [
 export function encodeExecutionLeaf(leaf: ExecutionLeaf): Hex {
   return encodeAbiParameters(executionFields, [leaf.destination, leaf.nonce, leaf.validAfter, leaf.deadline, leaf.calls, leaf.attributes]);
 }
+/** Inverse of `encodeExecutionLeaf`. Throws on bytes that are not its exact output, which no relay can deliver. */
+export function decodeExecutionLeaf(bytes: Hex): ExecutionLeaf {
+  const [destination, nonce, validAfter, deadline, calls, attributes] = decodeAbiParameters(executionFields, bytes) as
+    [Hex, bigint, bigint, bigint, Hex, readonly Hex[]];
+  const leaf: ExecutionLeaf = { destination, nonce, validAfter, deadline, calls, attributes };
+  if (encodeExecutionLeaf(leaf) !== bytes.toLowerCase()) throw new Error("noncanonical execution leaf");
+  return leaf;
+}
 export function dispatchLeafHash(encodedFields: Hex): Hex { return keccak256(keccak256(encodedFields)); }
 export function executionLeafHash(leaf: ExecutionLeaf): Hex { return dispatchLeafHash(encodeExecutionLeaf(leaf)); }
 /** Replay identity intentionally excludes delivery attributes, matching DispatchLeaves.executionId. */

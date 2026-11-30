@@ -487,9 +487,10 @@ const directCalldata = submitMessageCalldata(evidence); // permissionless receiv
 calldata and signature blob byte for byte, including any policy extension; the guard's
 `consume` returns an empty `safeTx.data`, which must be restored from the original Safe
 transaction. Cached nested approvals use the child's source-chain Safe message domain;
-`safeMessageHash` computes that hash. The SDK does not fetch cached approvals or authenticate
-signatures. Quotes can collect additional live approvals; deployed contract state is the
-authority for source transport.
+`safeMessageHash` computes that hash. These builders do not fetch cached approvals or
+authenticate signatures; [`EvidenceSource`](#recover-evidence-from-the-guard) does both for a
+published root registration. Quotes can collect additional live approvals; deployed contract
+state is the authority for source transport.
 
 A complete valid bundle can execute directly at the receiver **before the source transaction
 executes**. Replacing/canceling the source transaction does not revoke it. A receiver verifies
@@ -538,6 +539,58 @@ must match the sender. Excess and synchronous refunds return to the relayer; the
 prefunded balance is preserved. Top-ups for direct submissions remain at the receiver,
 including authenticated duplicates. `encodeStandaloneWire` and `encodeMerkleWire` build the
 exact transport encodings, including nested approvals.
+
+### Recover evidence from the guard
+
+`EvidenceSource` rebuilds signed-mode evidence from the guard's logs and contract reads. It
+extends `AuthoritySource` and takes the same arguments: a source RPC, chain ID, guard, the block
+to read at, the earliest block with a log from the guard, and optionally the number of blocks per
+log request (10,000 by default). Pass a finalized block, since the readers do not follow reorgs.
+The RPC must serve logs from the earliest block and contract state at the read block.
+
+```ts
+import {
+  EvidenceSource, receiverAuthoritySelection, signedReceiverAbi, submitLeafCalldata, relayLeafCalldata,
+  type AuthorityGraph,
+} from "@crossecute/sdk";
+
+const history = new EvidenceSource(sourceClient, homeChainId, guard, finalizedBlock, guardFromBlock);
+// The graph the receiver verifies signatures under.
+const { authorityHash } = await receiverAuthoritySelection(destinationClient, receiver);
+const authority = await destinationClient.readContract({
+  address: receiver, abi: signedReceiverAbi, functionName: "graph", args: [authorityHash],
+}) as AuthorityGraph;
+
+const { leaves } = await history.publication(root);
+const { evidence, leaf, proof } = await history.deliverableLeaf({
+  transmitter, root, leafHash: leaves[0].hash, authority,
+});
+const directCalldata = submitLeafCalldata(evidence, leaf, proof); // to the receiver
+const relayCalldata = relayLeafCalldata(evidence, leaf, proof); // to the source transmitter
+```
+
+| Reader | Reads | Checks |
+| --- | --- | --- |
+| `activation(safe, updateHead, authorityHash?)` | `AuthorityActivated` | The bytes are the graph's own encoding, the graph is well formed and rooted at `safe`, and it hashes to `authorityHash`, or by default to the hash in the head's `AuthorityUpdateExecuted`. |
+| `submission`, `successors` | `AuthorityPublished` | The bytes hash to `publishedAuthority`, the signed transaction hashes to the head, and the new graph is well formed. |
+| `publication(root)` | `LeafPublished` | `isPublished(root)`. A publication starts where the index restarts at zero; every leaf hash and the root are recomputed. Returns the latest publication. |
+| `registration({ transmitter, root, authority })` | `RootRegistrationPublished` | The transmitter holds the registration, its owner emitted the record, and the signed transaction is a zero-value CALL to the transmitter registering `root` with zero `safeTxGas` and `gasPrice`. The signatures carry a quorum of `authority`, without `v = 1`. |
+| `approval(childSafe, messageHash)` | `getApproval` | The guard holds an approval. Its signatures are not verified. |
+
+Anyone can publish any bytes, so an entry of `publication(root).leaves` has no `leaf` when its
+bytes are not the canonical encoding of an execution leaf. The guard emits registration records
+for any caller and any target, and a record can carry signatures that receivers refuse.
+`registration` returns the newest record that passes every check and reads the nested approvals
+its signatures need from `getApproval`. When records exist but none passes, it throws
+`InvalidSignedEvidence` with each record's reason. Missing logs, altered data and RPC failures
+throw other errors.
+
+`deliverableLeaf` returns `root`, `leafHash`, `leaf`, `proof` and `evidence`, the signed
+registration with its nested approvals. It is one leaf, not a `MerklePackage`, and records no
+receiver nonce. The contracts still check the destination, nonce order, execution window and
+replay state. The signatures are checked against `authority` only: a source relay verifies them
+against the live Safe, so after an owner change a registration can satisfy one and not the other.
+Approvals are the ones the guard holds at the read block.
 
 ### Signed bootstrap
 
@@ -611,6 +664,11 @@ and re-serializes it to the same bytes. `test/ProposalScripts.t.sol` and `test/A
 run each proposal script on an input against mocks and write `vectors/scaffold-<kind>.json` with the input,
 the mocked chain reads and the derived hash; TypeScript re-serializes the input to the same bytes and
 derives the same hash from the same reads.
+`vectors/evidence.json` holds guard logs and contract reads recorded from protocol's real guard, Safes
+and conduits by `python3 scripts/evidence-vectors.py <protocol checkout>`, which runs
+`scripts/SdkEvidenceVectors.t.sol` in that checkout. The run delivers the recovered evidence to a
+source transmitter and a receiver, and `ts/test/evidence.test.ts` requires the readers to build the
+same calldata. CI regenerates the file at the pinned revision with `--check`.
 
 ### Merkle package and delivery bundle
 
