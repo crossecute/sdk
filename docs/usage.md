@@ -16,10 +16,10 @@ The sample pair comes from the [Foundry Safe transaction test](../test/SafeTx.t.
 ## Install
 
 ```bash
-pnpm add @crossecute/sdk @crossecute/protocol@0.4.0 viem @openzeppelin/contracts@5.4.0 @openzeppelin/contracts-upgradeable@5.4.0
+pnpm add @crossecute/sdk @crossecute/protocol@0.5.0 viem @openzeppelin/contracts@5.4.0 @openzeppelin/contracts-upgradeable@5.4.0
 ```
 
-With npm, use `npm install` with the same packages. The SDK is built against `@crossecute/protocol` 0.4.0, so install
+With npm, use `npm install` with the same packages. The SDK is built against `@crossecute/protocol` 0.5.0, so install
 that version and let both packages resolve one copy.
 
 Add these Foundry remappings to your project:
@@ -333,13 +333,13 @@ RPCs from the repository variables `PROVIDER_FORK_ETH_RPC_URL`, `PROVIDER_FORK_B
 
 ## Safe-signed dispatch
 
-The signed API targets `@crossecute/protocol` 0.4.0. It includes `SafeTxEvidence { signedSafeTx,
+The signed API targets `@crossecute/protocol` 0.5.0. It includes `SafeTxEvidence { signedSafeTx,
 nestedApprovals }`, `SignedSafeTx`, `NestedSafeApproval`, `AuthorityGraph`, execution leaves and
 `SignedBootstrap`. The SDK's signed transmitter and receiver ABIs combine the protocol interfaces
 with the inherited functions and events used by the SDK and the library errors needed to decode
 reverts. The conduit transceiver, Crossecute guard, source authority guard and `SafeBatchExecutor`
 ABIs come from the protocol package. The release address of `CrossecuteGuard` is
-`0xD8778814ba151BCc94Ebe20a28A4979442cD3b56`. Resolve deployed conduit addresses through the
+`0x387a1551f6a7fB45E2f23Ed17C398f877Ad3Fb9a`. Resolve deployed conduit addresses through the
 configured transceiver or factory.
 
 `OrderedMerkle` defines the guard's publication tree and the OFT destination tree. Leaves
@@ -898,7 +898,7 @@ from the service you wrote to, since the other can briefly return 404.
 The `layerzero-oft` binding sends every message through an OFT its own team operates, from the
 conduit itself, and a factory with no owner creates the conduit at home and its receiver on each
 destination. Its rules are protocol's
-[`docs/providers/layerzero-oft-spec.md`](https://github.com/crossecute/protocol/blob/59b140c3e2133b4fca54dd4fdac77c99487d937b/docs/providers/layerzero-oft-spec.md)
+[`docs/providers/layerzero-oft-spec.md`](https://github.com/crossecute/protocol/blob/f96ac0fca58aaf75e868abdcf8e9ebbf7f9ad43e/docs/providers/layerzero-oft-spec.md)
 (L1 to L5 and the OFT prerequisites O1 to O7). Use the signed SDK builders `sendMessageCalldataSigned`, `registerRootCalldata`, `relayLeafCalldata`, `submitLeafCalldata`,
 `submitMessageCalldata`, `bootstrapCalldataSigned`, the Merkle package and the delivery bundle. The OFT
 transmitter implements the same signed bootstrap hooks as every signed transmitter, and the factory's
