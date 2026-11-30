@@ -375,15 +375,16 @@ successor at a time.
 
 ### Authority proposals
 
-Use `AuthoritySource` with a source RPC, guard address, pinned block, and earliest possible
-guard block. `planAuthorityProposal(source, input)` retrieves the selected graph, checks
-its hash against the guard, and resolves forward proofs for retained child Safes. The
-input names the Safe, nonce, new graph and action (`activate`, `ownership`, or `select`).
+Use `AuthoritySource` with a source RPC, chain ID, guard address, pinned block, and the earliest
+block with a log from the guard. `planAuthorityProposal(source, input)` retrieves the selected
+graph, checks its hash against the guard, and resolves forward proofs for retained child Safes.
+The input names the Safe, nonce, new graph and action (`activate`, `ownership`, or `select`).
 For ownership changes, supply the guard's pinned MultiSendCallOnly and the ordered Safe
-owner mutations. Activation starts with an empty current witness. Historical activation
-witnesses are recovered from the transaction input for the supported Multicall3 entry
-points. Successor witnesses and catch-up proofs come from `AuthorityPublished` logs,
-verified against the guard's publication hash. The RPC must serve this history.
+owner mutations. Activation starts with an empty current witness. The graph of an activated
+selection comes from the guard's `AuthorityActivated` log, checked against the selection's
+hash. Successor witnesses and catch-up proofs come from `AuthorityPublished` logs,
+verified against the guard's publication hash. The RPC must serve these logs; no reader needs
+transaction input or traces.
 
 The proposal exposes the same `SafeTxEnvelope` and `serializeSafeTxTypedData` as other SDK
 operations. Once signed, call `prepareAuthorityExecution` with the portable signatures,

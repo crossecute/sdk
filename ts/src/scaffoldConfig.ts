@@ -12,7 +12,7 @@ import {
 import { sourceAuthorityGuardAbi } from "./signedAbi.js";
 
 /** What `crossecute scaffold` reads from each chain. */
-export type ScaffoldClient = Pick<PublicClient, "getChainId" | "readContract" | "getBalance" | "getLogs" | "getTransaction">;
+export type ScaffoldClient = Pick<PublicClient, "getChainId" | "readContract" | "getBalance" | "getLogs">;
 
 const claimKeys = ["producerRepo", "safeNetwork", "sourceRpcEnv", "sourceBlock", "safe", "nonce", "registry"];
 const claimOptional = ["producerCommit", "producerSetup"];

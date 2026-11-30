@@ -1,7 +1,7 @@
 import { ISignedTransmitterAbi } from "@crossecute/protocol/abi";
 import {
-  type AbiParameter, type Address, type ContractFunctionArgs, type Hex, concat, encodeAbiParameters, encodeFunctionData,
-  keccak256, stringToHex, zeroAddress, hashTypedData, zeroHash,
+  type AbiParameter, type Address, type ContractFunctionArgs, type Hex, concat, decodeAbiParameters, encodeAbiParameters,
+  encodeFunctionData, keccak256, stringToHex, zeroAddress, hashTypedData, zeroHash,
 } from "viem";
 import { encodeBootstrap } from "./encoding.js";
 import { type SafeTx, type SafeTxEnvelope } from "./safeTx.js";
@@ -101,6 +101,12 @@ export function verifyDispatchProof(hash: Hex, proof: readonly Hex[], root: Hex)
 /** `abi.encode(AuthorityGraph)`, the `authority` field of a bootstrap. */
 export function encodeAuthorityGraph(graph: AuthorityGraph): Hex {
   return encodeAbiParameters([graphType], [graph]);
+}
+/** Inverse of `encodeAuthorityGraph`, refusing any other encoding. The graph's shape is not checked. */
+export function decodeAuthorityGraph(bytes: Hex): AuthorityGraph {
+  const [graph] = decodeAbiParameters([graphType], bytes) as unknown as [AuthorityGraph];
+  if (encodeAuthorityGraph(graph) !== bytes.toLowerCase()) throw new Error("noncanonical authority graph");
+  return graph;
 }
 /** `AuthorityUpdateEncoding.recordHash`. */
 export function authorityRecordHash(record: SafeAuthorityRecord): Hex {
