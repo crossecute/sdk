@@ -4,7 +4,7 @@ import {
   encodeFunctionData, keccak256, stringToHex, zeroAddress, hashTypedData, zeroHash,
 } from "viem";
 import { encodeBootstrap } from "./encoding.js";
-import { type SafeTx, type SafeTxEnvelope } from "./safeTx.js";
+import { type SafeTx, type SafeTxEnvelope, safeTxHashes } from "./safeTx.js";
 import { signedTransmitterAbi, signedReceiverAbi, crossecuteGuardAbi, safeBatchExecutorAbi } from "./signedAbi.js";
 
 export const WIRE_STANDALONE = 1n;
@@ -165,6 +165,13 @@ export function requireAuthorityGraph(graph: AuthorityGraph, root: Address): voi
 /** Safe child-domain hash approved by SignMessageLib. `message` is the original message bytes. */
 export function safeMessageHash(chainId: bigint, childSafe: Address, message: Hex): Hex {
   return hashTypedData({ domain: { chainId, verifyingContract: childSafe }, primaryType: "SafeMessage", types: { SafeMessage: [{ name: "message", type: "bytes" }] }, message: { message } });
+}
+
+/** The Safe transaction hash of ABI-decoded evidence, whose `operation` is not yet narrowed to CALL or DELEGATECALL. */
+export function signedSafeTxHash(chainId: bigint, safe: Address, tx: Omit<SafeTx, "operation"> & { operation: number }): Hex {
+  const { operation } = tx;
+  if (operation !== 0 && operation !== 1) throw new Error("invalid operation in signed Safe transaction");
+  return safeTxHashes({ chainId, safe, tx: { ...tx, operation } }).safeTxHash;
 }
 
 /** Exact provider wire bytes; supplying evidence does not verify signatures or fetch cached approvals. */

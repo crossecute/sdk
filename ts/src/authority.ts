@@ -1,13 +1,15 @@
 import { IReceiverAuthorityAbi } from "@crossecute/protocol/abi";
 import {
-  type Address, type ContractFunctionReturnType, type Hex, type PublicClient, BaseError, ContractFunctionRevertedError, concatHex, decodeAbiParameters, decodeFunctionData, decodeFunctionResult, encodeAbiParameters,
+  type Address, type ContractFunctionReturnType, type Hex, type PublicClient, concatHex, decodeAbiParameters, decodeFunctionData, decodeFunctionResult, encodeAbiParameters,
   encodeFunctionData, isAddressEqual, keccak256, parseAbi, sliceHex, size, toFunctionSelector, zeroHash,
 } from "viem";
 import { type Call, encodeEvm } from "./encoding.js";
+import { safeSignatureEntries } from "./quorum.js";
+import { isContractRevert } from "./rpc.js";
 import { type SafeTxEnvelope, multiSendCalldata, safeTxHashes } from "./safeTx.js";
 import {
   type AuthorityGraph, type NestedSafeApproval, authorityGraphHash, authorityRecordHash, decodeAuthorityGraph,
-  requireAuthorityGraph, safeMessageHash, signedDispatchTx,
+  requireAuthorityGraph, safeMessageHash, signedDispatchTx, signedSafeTxHash,
 } from "./signed.js";
 import { signedReceiverAbi, signedTransmitterAbi, sourceAuthorityGuardAbi } from "./signedAbi.js";
 
@@ -156,8 +158,7 @@ export async function prepareAuthorityExecution({
   try {
     await check(live);
   } catch (error) {
-    if (!(error instanceof BaseError) || !(error.walk((cause) =>
-      cause instanceof ContractFunctionRevertedError) instanceof ContractFunctionRevertedError)) throw error;
+    if (!isContractRevert(error)) throw error;
     live = await collectLiveSignatures(envelope);
     await check(live);
   }
@@ -276,7 +277,7 @@ export class AuthoritySource {
     const { submission: bytes } = log.args;
     if (keccak256(bytes) !== hash) throw new Error(`authority publication hash mismatch for ${updateHead}`);
     const submission = decodeAuthoritySubmission(bytes);
-    const actualHead = submissionHash(this.chainId, sourceSafe, submission.evidence.signedSafeTx.safeTx);
+    const actualHead = signedSafeTxHash(this.chainId, sourceSafe, submission.evidence.signedSafeTx.safeTx);
     if (actualHead !== updateHead) throw new Error(`authority submission has the wrong Safe transaction hash for ${updateHead}`);
     requireAuthorityGraph(submission.newGraph, sourceSafe);
     return {
@@ -353,12 +354,6 @@ export async function planAuthorityProposal(
   return buildAuthorityProposal({ ...input, selection, currentGraph, childUpdates, chainId: source.chainId, guard: source.guard });
 }
 
-function submissionHash(chainId: bigint, safe: Address, tx: AuthoritySubmission["evidence"]["signedSafeTx"]["safeTx"]): Hex {
-  const { operation } = tx;
-  if (operation !== 0 && operation !== 1) throw new Error("invalid operation in authority submission");
-  return safeTxHashes({ chainId, safe, tx: { ...tx, operation } }).safeTxHash;
-}
-
 /** Proves retained positions and the nested positions used by each published child vote. */
 export async function planChildUpdates(
   source: AuthoritySource, currentGraph: AuthorityGraph, newGraph: AuthorityGraph,
@@ -385,24 +380,21 @@ export async function planChildUpdates(
     const { evidence } = update;
 
     async function proveVoters(signatures: Hex, digest: Hex, threshold: bigint) {
-      for (let i = 0; i < Number(threshold); i++) {
-        const offset = i * 65;
-        if (sliceHex(signatures, offset + 64, offset + 65) !== "0x00") continue;
-        const child = sliceHex(signatures, offset + 12, offset + 32);
+      for (const { contract } of safeSignatureEntries(signatures, threshold)) {
+        if (!contract) continue;
+        const { owner: child, payload } = contract;
         const named = positions.get(child.toLowerCase());
         if (!named) throw new Error(`published vote does not name nested voter ${child}`);
         const record = await prove(child, named.position, update.blockNumber);
         if (authorityRecordHash(record) !== authorityRecordHash(named.record)) throw new Error("nested voter record mismatch");
-        const at = Number(BigInt(sliceHex(signatures, offset + 32, offset + 64)));
-        const length = Number(BigInt(sliceHex(signatures, at, at + 32)));
         const messageHash = safeMessageHash(source.chainId, child, digest);
-        if (length) {
-          await proveVoters(sliceHex(signatures, at + 32, at + 32 + length), messageHash, record.threshold);
+        if (payload !== "0x") {
+          await proveVoters(payload, messageHash, record.threshold);
         } else {
           const cached = evidence.nestedApprovals.find((approval) =>
             isAddressEqual(approval.childSafe, child) && approval.messageHash === messageHash);
           if (!cached) throw new Error(`published vote is missing approval for ${child}`);
-          const approvalHash = submissionHash(source.chainId, child, cached.approval.safeTx);
+          const approvalHash = signedSafeTxHash(source.chainId, child, cached.approval.safeTx);
           await proveVoters(cached.approval.signatures, approvalHash, record.threshold);
         }
       }

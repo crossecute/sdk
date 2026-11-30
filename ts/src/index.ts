@@ -5,6 +5,7 @@ export * from "./forgeAttest.js";
 export * from "./lzOft.js";
 export * from "./merkle.js";
 export * from "./plan.js";
+export * from "./quorum.js";
 export * from "./safeTx.js";
 export * from "./scaffold.js";
 export * from "./signed.js";
