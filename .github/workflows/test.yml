@@ -52,8 +52,9 @@ jobs:
 
       - run: scripts/check-forge-attest.sh
 
-  # The pin is the commit used to build the protocol package. This fails if the generated ABIs, authority vectors or
-  # OFT pins differ from what that commit produces, or the OFT vectors differ from what its contracts compute.
+  # The pin is the commit used to build the protocol package. This fails if the generated ABIs, authority vectors,
+  # OFT pins or evidence vectors differ from what that commit produces, or the OFT vectors differ from what its
+  # contracts compute.
   protocol-pin:
     runs-on: ubuntu-latest
     steps:
@@ -84,3 +85,7 @@ jobs:
       # literal OFT vectors to copy. Adds and removes a script in the disposable checkout. `forge script` compiles
       # only what the script imports, so the submodules above suffice: about 1 s after the package build, 13 s alone.
       - run: python3 scripts/check-lzoft-vectors.py protocol
+
+      # Runs scripts/SdkEvidenceVectors.t.sol against protocol's guard, Safes and conduits. Adds and removes a test
+      # in the disposable checkout, and compiles the guard project's via-IR sources it imports.
+      - run: python3 scripts/evidence-vectors.py --check protocol
