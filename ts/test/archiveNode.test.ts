@@ -70,7 +70,10 @@ describe.skipIf(problem)("history on a local node", () => {
 
   /** Runs the CLI in this process, as `crossecute <args>` with the proxies' URLs in the environment. */
   async function crossecute(args: string[], env: Record<string, string | undefined> = {}) {
-    const vars = { SOURCE_RPC_URL: source.url, RECEIVER_RPC_URL: destination.url, ...env };
+    // The proxies exist only once a test's `beforeEach` has run, so a hook that runs earlier names its URLs itself.
+    const vars = { ...env };
+    if (!("SOURCE_RPC_URL" in vars)) vars.SOURCE_RPC_URL = source.url;
+    if (!("RECEIVER_RPC_URL" in vars)) vars.RECEIVER_RPC_URL = destination.url;
     const before = { argv: process.argv, env: { ...process.env } };
     const out: string[] = [], err: string[] = [];
     let status = 0;
@@ -210,7 +213,7 @@ describe.skipIf(problem)("history on a local node", () => {
       await writeFile(sharedConfig, JSON.stringify(config(join(shared, "archive"))));
       const proxy = await startProxy(node.url);
       try {
-        const { status, stderr } = await crossecute(["archive", "sync", sharedConfig], { SOURCE_RPC_URL: proxy.url });
+        const { status, stderr } = await crossecute(["archive", "sync", sharedConfig], { SOURCE_RPC_URL: proxy.url, RECEIVER_RPC_URL: undefined });
         expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
       } finally {
         await proxy.stop();
