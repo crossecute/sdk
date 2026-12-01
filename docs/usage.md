@@ -581,9 +581,10 @@ Anyone can publish any bytes, so an entry of `publication(root).leaves` has no `
 bytes are not the canonical encoding of an execution leaf. The guard emits registration records
 for any caller and any target, and a record can carry signatures that receivers refuse.
 `registration` returns the newest record that passes every check and reads the nested approvals
-its signatures need from `getApproval`. When records exist but none passes, it throws
-`InvalidSignedEvidence` with each record's reason. Missing logs, altered data and RPC failures
-throw other errors.
+its signatures need from `getApproval`. When records exist but none passes, including records
+whose data was altered, it throws `InvalidSignedEvidence` with each record's reason. Missing
+logs, graphs, publications and leaves that fail their hash checks, and RPC failures throw other
+errors.
 
 `deliverableLeaf` returns `root`, `leafHash`, `leaf`, `proof` and `evidence`, the signed
 registration with its nested approvals. It is one leaf, not a `MerklePackage`, and records no
