@@ -3,7 +3,7 @@ import {
   parseEventLogs, toEventSelector, toHex, zeroHash,
 } from "viem";
 import { type EvidenceArchive } from "./archive.js";
-import { type ApprovalLookup, EvidenceSource, requireRegistrationEvidence } from "./evidence.js";
+import { type ApprovalLookup, EvidenceSource, type RegistrationQuery, requireRegistrationEvidence } from "./evidence.js";
 import { InvalidSignedEvidence } from "./quorum.js";
 import { type AuthorityGraph, type SignedSafeTx, authorityGraphHash } from "./signed.js";
 import { crossecuteGuardAbi, sourceAuthorityGuardAbi } from "./signedAbi.js";
@@ -83,6 +83,68 @@ function archivedApproval(archive: EvidenceArchive, childSafe: Address, messageH
   }) as SignedSafeTx;
 }
 
+type GuardEvents = ReturnType<typeof guardEvents>;
+
+/** The archive's events the readers use, in chain order. */
+function guardEvents(archive: EvidenceArchive) {
+  const { cursor, scope: { fromBlock } } = archive;
+  return cursor === undefined ? [] : parseEventLogs({ abi: events, logs: archive.logs(fromBlock, cursor) as never, strict: true });
+}
+
+/** `getLogs` and the contract reads the evidence readers make of the guard, answered from the archive alone. */
+function archiveReads(archive: EvidenceArchive, logs: GuardEvents): SourceRpc {
+  const { cursor, scope: { fromBlock } } = archive;
+  const submissions = new Map<string, Hex>();
+  const selections = new Map<string, { updateHead: Hex; authorityHash: Hex }>();
+  for (const log of logs) {
+    if (log.eventName === "AuthorityPublished") {
+      submissions.set(`${log.args.sourceSafe}:${log.args.updateHead}`, keccak256(log.args.submission));
+    } else if (log.eventName === "AuthorityUpdateExecuted") {
+      const { sourceSafe, updateHead, authorityHash } = log.args;
+      selections.set(sourceSafe, { updateHead, authorityHash });
+    }
+  }
+  const roots = new Set(archive.logs(fromBlock, cursor ?? fromBlock).filter((l) => l.topics[0] === leafTopic).map((l) => l.topics[1]));
+  return {
+    getLogs: archivedLogs(archive).getLogs,
+    readContract: async ({ functionName, args }: { functionName: string; args: readonly Hex[] }) => {
+      if (functionName === "publishedAuthority") return submissions.get(`${getAddress(args[0])}:${args[1]}`) ?? zeroHash;
+      if (functionName === "isPublished") return roots.has(args[0].toLowerCase() as Hex);
+      if (functionName === "selection") return selections.get(getAddress(args[0])) ?? { updateHead: zeroHash, authorityHash: zeroHash };
+      throw new Error(`the archive cannot answer ${functionName}`);
+    },
+  } as unknown as SourceRpc;
+}
+
+/**
+ * An `ArchivedEvidenceSource` that needs no RPC. The guard's `selection` and `publishedAuthority` come from
+ * the archive's own logs, as of its cursor, so results are checked against the archive and not the chain:
+ * they cannot show that a newer update exists or that the newest segment is complete, and the archived
+ * logs themselves are unconfirmed. Registrations take the Safe from the authority graph supplied, which
+ * must be the registering Safe's, and use archived approvals only. A receiver verifies the signatures of
+ * whatever is delivered to it.
+ */
+export class OfflineEvidenceSource extends ArchivedEvidenceSource {
+  constructor(archive: EvidenceArchive, logs: GuardEvents = guardEvents(archive)) {
+    const { cursor, scope: { fromBlock } } = archive;
+    if (cursor === undefined) throw new Error("the archive holds no blocks");
+    super(archive, archiveReads(archive, logs), cursor, cursor - fromBlock + 1n);
+  }
+
+  protected override async registrationOwner({ authority }: RegistrationQuery): Promise<Address> {
+    if (!authority.nodes.length) throw new Error("the authority graph is empty");
+    return authority.nodes[0].record.safe;
+  }
+
+  protected override approvalLookups(recordBlock: bigint): readonly ApprovalLookup[] {
+    return [async (childSafe, messageHash) => {
+      const approval = archivedApproval(this.archive, childSafe, messageHash, recordBlock);
+      if (!approval) throw new InvalidSignedEvidence(`no archived approval of ${messageHash} by ${childSafe}`);
+      return approval;
+    }];
+  }
+}
+
 export type VerifiedSafe = { safe: Address; activationHead: Hex; updateHead: Hex; authorityHash: Hex; updates: number };
 export type ArchiveReport = {
   cursor: bigint;
@@ -105,25 +167,15 @@ export async function verifyEvidenceArchive(
 ): Promise<ArchiveReport> {
   const { cursor, scope: { chainId, guard, fromBlock } } = archive;
   if (cursor === undefined) throw new Error("the archive holds no blocks");
-  const logs = parseEventLogs({ abi: events, logs: archive.logs(fromBlock, cursor) as never, strict: true });
+  const logs = guardEvents(archive);
   const of = <Name extends (typeof logs)[number]["eventName"]>(name: Name) =>
     logs.filter((l): l is Extract<(typeof logs)[number], { eventName: Name }> => l.eventName === name);
   const activated = of("AuthorityActivated"), published = of("AuthorityPublished");
   const executed = of("AuthorityUpdateExecuted"), registered = of("RootRegistrationPublished");
 
-  const submissions = new Map(published.map(({ args }) => [`${args.sourceSafe}:${args.updateHead}`, keccak256(args.submission)]));
-  const roots = new Set(archive.logs(fromBlock, cursor)
-    .filter((l) => l.topics[0] === leafTopic).map((l) => l.topics[1]));
-  // The readers' two contract reads, answered from the logs.
-  const offline = {
-    getLogs: archivedLogs(archive).getLogs,
-    readContract: async ({ functionName, args }: { functionName: string; args: readonly Hex[] }) => {
-      if (functionName === "publishedAuthority") return submissions.get(`${getAddress(args[0])}:${args[1]}`) ?? zeroHash;
-      if (functionName === "isPublished") return roots.has(args[0].toLowerCase() as Hex);
-      throw new Error(`the archive cannot answer ${functionName}`);
-    },
-  } as unknown as SourceRpc;
-  const source = new EvidenceSource(offline, chainId, guard, cursor, fromBlock, cursor - fromBlock + 1n);
+  const submissions = new Set(published.map(({ args }) => `${args.sourceSafe}:${args.updateHead}`));
+  const roots = new Set(archive.logs(fromBlock, cursor).filter((l) => l.topics[0] === leafTopic).map((l) => l.topics[1]));
+  const source = new OfflineEvidenceSource(archive, logs);
 
   const safes: VerifiedSafe[] = [];
   const graphs = new Map<Address, AuthorityGraph>();

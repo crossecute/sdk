@@ -7,9 +7,9 @@ import {
 } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  ArchivedEvidenceSource, type AuthorityGraph, EvidenceArchive, EvidenceSource, authorityGraphHash,
-  catchUpFromConfig, crossecuteGuardAbi, decodeAuthorityGraph, decodeAuthoritySubmission, encodeAuthorityGraph, encodeEvm, leafFromConfig,
-  relayLeafCalldata, signedReceiverAbi, signedSafeTxHash, sourceAuthorityGuardAbi, submitLeafCalldata,
+  ArchivedEvidenceSource, type AuthorityGraph, EvidenceArchive, EvidenceSource, OfflineEvidenceSource, authorityGraphHash,
+  catchUpFromConfig, crossecuteGuardAbi, decodeAuthorityGraph, decodeAuthoritySubmission, encodeAuthorityGraph,
+  encodeEvm, leafFromConfig, relayLeafCalldata, signedReceiverAbi, signedSafeTxHash, sourceAuthorityGuardAbi, submitLeafCalldata,
   syncEvidenceArchive, verifyEvidenceArchive, verifyFromConfig, witnessFromConfig,
 } from "../src/index.js";
 import {
@@ -195,6 +195,95 @@ describe("retrieval through the archive", () => {
   });
 });
 
+describe("retrieval from the archive alone", () => {
+  const offline = (archive: EvidenceArchive) => new OfflineEvidenceSource(archive);
+  const restored = async () => {
+    const original = await synced();
+    const copy = join(directory, "restored");
+    await cp(join(original.path, "..", ".."), copy, { recursive: true });
+    await rm(join(original.path, "..", ".."), { recursive: true });
+    return offline(await EvidenceArchive.open(copy, { chainId, guard }));
+  };
+
+  it("recovers selections, witnesses, catch-up and delivery calldata from a restored copy", async () => {
+    const history = await restored();
+    await expect(history.selection(safe)).resolves.toEqual({
+      updateHead: v.successor1Head, authorityHash: authorityGraphHash(chainId, receiverGraph),
+    });
+    await expect(history.witness(safe, await history.selection(safe))).resolves.toEqual(receiverGraph);
+    await expect(history.witness(lone, await history.selection(lone))).resolves.toEqual(decodeAuthorityGraph(v.loneGraph));
+    expect(encodeAuthorityGraph((await history.activation(safe, v.activationHead)).graph)).toBe(v.activationGraph);
+    const updates = await history.successors(safe, v.activationHead, v.successor1Head);
+    expect(updates.map(({ bytes }) => bytes)).toEqual([v.successor0, v.successor1]);
+    const direct = await history.deliverableLeaf({ ...query, leafHash: v.firstLeafHash });
+    expect(submitLeafCalldata(direct.evidence, direct.leaf, direct.proof)).toBe(v.submitCalldata);
+    const relayed = await history.deliverableLeaf({ ...query, leafHash: v.secondLeafHash });
+    expect(relayLeafCalldata(relayed.evidence, relayed.leaf, relayed.proof)).toBe(v.relayCalldata);
+  });
+
+  it("starts catch-up at any head, returns nothing at the target and never walks backwards", async () => {
+    const history = offline(await synced());
+    await expect(history.successors(safe, v.successor0Head, v.successor1Head).then((u) => u.map((x) => x.bytes)))
+      .resolves.toEqual([v.successor1]);
+    await expect(history.successors(safe, v.successor1Head, v.successor1Head)).resolves.toEqual([]);
+    await expect(history.successors(safe, v.successor1Head, v.activationHead)).rejects.toThrow("is not an ancestor");
+    await expect(history.successors(safe, zeroHash, v.successor1Head)).rejects.toThrow("initialized authority heads");
+    await expect(history.successors(lone, v.activationHead, v.successor1Head)).rejects.toThrow("is not an ancestor");
+  });
+
+  it("has no selection for a Safe it holds nothing of", async () => {
+    const history = offline(await synced());
+    const selection = await history.selection(transmitter);
+    expect(selection).toEqual({ updateHead: zeroHash, authorityHash: zeroHash });
+    await expect(history.witness(transmitter, selection)).resolves.toEqual({ nodes: [] });
+  });
+
+  it("fails on a link missing from the archive, then recovers when the archive is completed", async () => {
+    // A sync interrupted after block 2 holds the activation and not the successors published in block 3.
+    const at = join(directory, "interrupted");
+    const partial = await synced({}, 2n, at);
+    await expect(offline(partial).successors(safe, v.activationHead, v.successor1Head)).rejects.toThrow("is not an ancestor");
+    const [first] = logsOf(topics.published, safe);
+    const gap = offline(await synced({ logs: without(first) }));
+    await expect(gap.successors(safe, v.activationHead, v.successor1Head)).rejects.toThrow("is not an ancestor");
+    await syncEvidenceArchive({
+      rpc: recordedClient({}, END, true), directory: at, chainId, guard, fromBlock: 0n, segmentBlocks: 3n,
+    });
+    const complete = offline(await EvidenceArchive.open(at, { chainId, guard }));
+    await expect(complete.successors(safe, v.activationHead, v.successor1Head)).resolves.toHaveLength(2);
+  });
+
+  it("rejects an altered publication even though its hash comes from the same logs", async () => {
+    const { evidence, newGraph, childUpdates } = decodeAuthoritySubmission(v.successor0);
+    const changed = { nodes: newGraph.nodes.map((n, i) => i ? n : { ...n, record: { ...n.record, threshold: 1n } }) };
+    const inputs = signedReceiverAbi.find((e) => e.type === "function" && e.name === "submitAuthority")!.inputs;
+    const bytes = encodeAbiParameters(inputs as never, [evidence, changed, childUpdates] as never);
+    const [first] = logsOf(topics.published, safe);
+    const history = offline(await synced({ logs: replace(first, { data: encodeAbiParameters([{ type: "bytes" }], [bytes]) }) }));
+    await expect(history.successors(safe, v.activationHead, v.successor1Head))
+      .rejects.toThrow("graph differs from the signed authority hash");
+  });
+
+  it("needs the supplied graph and an archived approval to deliver a leaf", async () => {
+    const history = offline(await synced());
+    await expect(history.deliverableLeaf({ ...query, authority: decodeAuthorityGraph(v.activationGraph), leafHash: v.firstLeafHash }))
+      .rejects.toThrow("no usable registration");
+    await expect(history.deliverableLeaf({ ...query, authority: decodeAuthorityGraph(v.loneGraph), leafHash: v.firstLeafHash }))
+      .rejects.toThrow("missing RootRegistrationPublished");
+    await expect(history.deliverableLeaf({ ...query, authority: { nodes: [] }, leafHash: v.firstLeafHash }))
+      .rejects.toThrow("authority graph is empty");
+    const withoutApprovals = offline(await synced({ call: noLiveApproval }));
+    await expect(withoutApprovals.deliverableLeaf({ ...query, leafHash: v.firstLeafHash }))
+      .rejects.toThrow("no archived approval");
+    await expect(history.deliverableLeaf({ ...query, leafHash: zeroHash })).rejects.toThrow("no leaf");
+  });
+
+  it("cannot be opened on an empty archive", async () => {
+    const empty = await EvidenceArchive.create(join(directory, "empty"), { chainId, guard, fromBlock: 0n });
+    expect(() => offline(empty)).toThrow("holds no blocks");
+  });
+});
+
 describe("archive commands", () => {
   const config = (at: string) => ({ directory: at, chainId: "10", guard, guardFromBlock: "0", rpcEnv: "SOURCE_RPC_URL" });
   const BASE = 8453;
@@ -333,5 +422,9 @@ describe("large evidence", () => {
     }, 2n);
     expect((await reader.successors(rootSafe, activationHead, head))[0].bytes).toBe(submission);
     expect(encodeAuthorityGraph((await reader.activation(rootSafe, activationHead)).graph)).toBe(activationGraph);
+    const alone = new OfflineEvidenceSource(restored);
+    expect((await alone.successors(rootSafe, activationHead, head))[0].bytes).toBe(submission);
+    expect(encodeAuthorityGraph((await alone.activation(rootSafe, activationHead)).graph)).toBe(activationGraph);
+    await expect(alone.selection(rootSafe)).resolves.toEqual({ updateHead: head, authorityHash: hashes[1] });
   });
 });
