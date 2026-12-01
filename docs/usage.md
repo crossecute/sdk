@@ -459,7 +459,8 @@ file deliberately. Both functions check the submission as `AuthoritySource` chec
 canonical encoding, the signed transaction hashing to the head, a recognized update, and a new graph that
 hashes to the signed authority hash. `loadAuthoritySubmission` also refuses a file that names another
 chain, guard or head, or whose text differs from its digest. The digest detects damage and does not show that
-the signatures are valid. No `crossecute` command saves a submission. `archive sync` recovers
+the signatures are valid. The file holds signatures that destinations accept without expiry, so store it as carefully as the
+signatures themselves; it is written with the process's default file mode. No `crossecute` command saves a submission. `archive sync` recovers
 only transactions that executed, and a saved file is the copy to keep when one fails or never lands.
 
 A parent Safe keeps each child at the position the parent selected. `staleAuthorityChildren`
