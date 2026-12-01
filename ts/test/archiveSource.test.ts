@@ -1,11 +1,11 @@
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type Address, type Hex, concatHex, decodeFunctionResult, encodeAbiParameters, encodeEventTopics,
   encodeFunctionData, getAddress, keccak256, size, sliceHex, toHex, zeroAddress, zeroHash,
 } from "viem";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ArchivedEvidenceSource, type AuthorityGraph, EvidenceArchive, EvidenceSource, authorityGraphHash,
   catchUpFromConfig, crossecuteGuardAbi, decodeAuthorityGraph, decodeAuthoritySubmission, encodeAuthorityGraph, encodeEvm, leafFromConfig,
@@ -237,6 +237,26 @@ describe("archive commands", () => {
     await expect(leafFromConfig(config(at), args, clients(destination(false)))).rejects.toThrow("does not accept transmitter");
     await expect(leafFromConfig(config(at), args, clients(destination(true, 1)))).rejects.toThrow("is not addressed to receiver");
     await expect(witnessFromConfig(config(at), lone, () => chain({ chainId: 1n }) as never)).rejects.toThrow("serves chain 1");
+  });
+
+  it("prints a failure to stderr only and exits with status 1", async () => {
+    const file = join(directory, "archive.json");
+    await writeFile(file, JSON.stringify(config(join(directory, "absent"))));
+    const argv = process.argv;
+    process.argv = ["node", "crossecute", "archive", "witness", file, lone];
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const stdout = vi.spyOn(console, "log").mockImplementation(() => {});
+    const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // Importing the CLI runs it.
+      await import("../src/cli.js");
+      expect(stdout).not.toHaveBeenCalled();
+      expect(stderr).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("no archive of guard"));
+      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+    } finally {
+      process.argv = argv;
+      vi.restoreAllMocks();
+    }
   });
 
   it("says whether verification reached the chain", async () => {
