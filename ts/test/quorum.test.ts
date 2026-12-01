@@ -1,7 +1,9 @@
 import { type Hex, concatHex, keccak256, pad, size, sliceHex, toHex, zeroHash } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
-import { type AuthorityGraph, requireSafeQuorum, safeSignatureEntries } from "../src/index.js";
+import {
+  type AuthorityGraph, requireSafeQuorum, safeMessageHash, safeSignatureEntries, visitNestedApprovals,
+} from "../src/index.js";
 
 const accounts = [1, 2, 3].map((n) => privateKeyToAccount(toHex(n, { size: 32 })))
   .sort((a, b) => BigInt(a.address) < BigInt(b.address) ? -1 : 1);
@@ -64,5 +66,45 @@ describe("Safe quorum", () => {
     expect(() => safeSignatureEntries(concatHex([word, word, "0x1b", entry(0), word]), 2n))
       .toThrow("malformed contract signature");
     expect(() => safeSignatureEntries(entry(65), 2n)).toThrow("shorter than the threshold");
+  });
+});
+
+describe("nested approval walk", () => {
+  const contract = (owner: number, offset: number) =>
+    concatHex([pad(toHex(owner, { size: 20 })), toHex(offset, { size: 32 }), "0x00"]);
+  const dynamic = (payload: Hex) => concatHex([toHex(size(payload), { size: 32 }), payload]);
+  const walk = async (signatures: Hex, limit = 100) => {
+    const asked: string[] = [];
+    const complete = await visitNestedApprovals({
+      chainId: 10n, digest, signatures, limit,
+      async approvalOf(childSafe, messageHash) { asked.push(`${childSafe}:${messageHash}`); return undefined; },
+    });
+    return { asked, complete };
+  };
+
+  it("asks for each empty contract entry at its own depth, without a graph", async () => {
+    // One entry inline over another with no signature of its own, then an EOA entry.
+    const inner = concatHex([contract(0xc2, 65), dynamic("0x")]);
+    const blob = concatHex([contract(0xc1, 195), contract(0xc3, 195 + 32 + size(inner)), await sign(0), dynamic(inner), dynamic("0x")]);
+    const { asked, complete } = await walk(blob);
+    const hashOf = (child: number, parent: Hex) => safeMessageHash(10n, toHex(child, { size: 20 }), parent);
+    expect(complete).toBe(true);
+    expect(asked.map((entry) => entry.split(":")[1])).toEqual([hashOf(0xc2, hashOf(0xc1, digest)), hashOf(0xc3, digest)]);
+  });
+
+  it("stops at its limit on entries that share one nested blob", async () => {
+    // Sixteen entries per level, all pointing at the level below: 16^6 paths.
+    let blob: Hex = concatHex([contract(0xff, 65), dynamic("0x")]);
+    for (let level = 0; level < 6; level++) {
+      blob = concatHex([...Array.from({ length: 16 }, (_, i) => contract(i + 2, 16 * 65)), dynamic(blob)]);
+    }
+    const { asked, complete } = await walk(blob);
+    expect(complete).toBe(false);
+    expect(asked.length).toBeLessThanOrEqual(100);
+  });
+
+  it("finds nothing in a blob that is not signatures", async () => {
+    await expect(walk("0x")).resolves.toEqual({ asked: [], complete: true });
+    await expect(walk(contract(0xc1, 0))).resolves.toEqual({ asked: [], complete: true });
   });
 });
