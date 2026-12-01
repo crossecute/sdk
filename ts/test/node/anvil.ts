@@ -34,16 +34,18 @@ export async function startAnvil({ chainId = 31337, slotsInAnEpoch = 1 } = {}): 
   );
   const url = await new Promise<string>((resolve, reject) => {
     let output = "";
-    const onData = (chunk: Buffer) => {
+    const failed = (error: Error) => { clearTimeout(timer); reject(error); };
+    const timer = setTimeout(() => { child.kill(); failed(new Error(`anvil did not start: ${output}`)); }, 15_000);
+    child.stdout!.on("data", (chunk: Buffer) => {
       output += chunk;
       const listening = /Listening on (\S+)/.exec(output);
-      if (listening) resolve(`http://${listening[1]}`);
-    };
-    child.stdout!.on("data", onData);
+      if (!listening) return;
+      clearTimeout(timer);
+      resolve(`http://${listening[1]}`);
+    });
     child.stderr!.on("data", (chunk) => { output += chunk; });
-    child.once("error", reject);
-    child.once("exit", (code) => reject(new Error(`anvil exited with ${code}: ${output}`)));
-    setTimeout(() => { child.kill(); reject(new Error(`anvil did not start: ${output}`)); }, 15_000).unref();
+    child.once("error", failed);
+    child.once("exit", (code) => failed(new Error(`anvil exited with ${code}: ${output}`)));
   });
   child.removeAllListeners("exit");
   const rpc = async (method: string, params: unknown[] = []) => {
