@@ -465,7 +465,7 @@ export async function planChildUpdates(
   return result;
 }
 
-export function submitAuthorityCalldata(update: PublishedAuthority): Hex {
+export function submitAuthorityCalldata(update: Pick<PublishedAuthority, "bytes">): Hex {
   const submit = signedReceiverAbi.find((entry) => entry.name === "submitAuthority")!;
   return concatHex([toFunctionSelector(submit), update.bytes]);
 }

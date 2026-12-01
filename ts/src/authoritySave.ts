@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from "node:path";
 import { type Hex, getAddress } from "viem";
 import {
-  type AuthoritySubmissionRecord, checkedAuthoritySubmission,
+  type AuthoritySubmissionRecord, checkedAuthoritySubmission, submitAuthorityCalldata,
 } from "./authority.js";
 import { makeDirectory, readBody, writeOnce } from "./files.js";
 import { address, bytesHex, object, uint, word } from "./json.js";
@@ -32,7 +32,10 @@ export async function saveAuthoritySubmission(directory: string, record: Authori
   return path;
 }
 
-/** Reads a saved submission back, checking the file and the submission as `saveAuthoritySubmission` did. */
+/**
+ * Reads a saved submission back, checking the file and the submission as `saveAuthoritySubmission` did.
+ * `submitCalldata` is the transaction data for a receiver whose selected head is `previousUpdateHash`.
+ */
 export async function loadAuthoritySubmission(
   directory: string, key: Pick<AuthoritySubmissionRecord, "chainId" | "guard" | "updateHead">,
 ) {
@@ -46,5 +49,5 @@ export async function loadAuthoritySubmission(
   if (record.chainId !== key.chainId || record.guard !== getAddress(key.guard) || record.updateHead !== key.updateHead) {
     throw new Error(`${path}: belongs to another chain, guard or update`);
   }
-  return { ...record, ...checkedAuthoritySubmission(record) };
+  return { ...record, ...checkedAuthoritySubmission(record), submitCalldata: submitAuthorityCalldata(record) };
 }

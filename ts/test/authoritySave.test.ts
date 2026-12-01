@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  type Address, type Hex, concatHex, encodeAbiParameters, encodeFunctionData, encodeFunctionResult, parseAbi, toHex, zeroHash,
+  type Address, type Hex, concatHex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, encodeFunctionResult, parseAbi, toHex, zeroHash,
 } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -89,6 +89,9 @@ describe("saved authority submissions", () => {
     expect(saved.evidence.signedSafeTx.signatures).toBe(signature);
     expect(saved.evidence.nestedApprovals).toEqual([approval]);
     expect(saved.previousUpdateHash).toBe(oldHead);
+    expect(decodeFunctionData({ abi: signedReceiverAbi, data: saved.submitCalldata })).toMatchObject({
+      functionName: "submitAuthority", args: [saved.evidence, saved.newGraph, saved.childUpdates],
+    });
   });
 
   it("writes the lowercase bytes the guard emits whatever the case of the signatures", async () => {
