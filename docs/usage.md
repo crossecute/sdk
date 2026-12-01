@@ -411,7 +411,9 @@ and the atomic simulation succeed, and before it returns the transaction, it cal
 with an `AuthoritySubmissionRecord`: the chain ID, guard, source Safe, update head (the Safe
 transaction hash) and `bytes`, the `AuthoritySubmission` that `stageUpdate` stages and the guard
 publishes in `AuthorityPublished` once the transaction executes. The bytes hold the signed
-transaction, the portable signatures, the nested approvals, the new graph and the child updates.
+transaction, the portable signatures, the nested approvals, the new graph and the child updates,
+which is all a receiver takes, so delivery to a destination needs nothing beyond the saved file
+and does not wait for the source execution.
 The current graph, which only `stageUpdate` consumes, is not part of them, and the live signatures
 are not either. A rejection from the callback rejects the call, so a transaction that
 `prepareAuthorityExecution` returns has had its record saved. If the simulation or a signature
@@ -427,8 +429,9 @@ const call = await prepareAuthorityExecution({
 });
 // Later, whether or not the transaction landed:
 const saved = await loadAuthoritySubmission("/persistent/authority", { chainId, guard, updateHead });
-// saved.bytes is the ABI-encoded argument list of the receiver's `submitAuthority`, and
-// saved.evidence.signedSafeTx.signatures and saved.evidence.nestedApprovals are its signatures and approvals.
+// saved.submitCalldata is the `submitAuthority` transaction data for a receiver, with the signed transaction,
+// saved.evidence.signedSafeTx.signatures and saved.evidence.nestedApprovals inside it. Send it to any
+// receiver whose selected head is saved.previousUpdateHash.
 ```
 
 `saveAuthoritySubmission(directory, record)` writes
