@@ -84,6 +84,7 @@ contract SdkEvidenceVectors is SignedDispatchIntegrationTest {
         bytes32 approvedRoot = _registerWithApprovedHash(a, b);
         _flush();
 
+        _read(address(guard), abi.encodeCall(guard.selection, (address(b))));
         _recordReads(a, lone, activationHead, root, approvedRoot);
     }
 
@@ -275,6 +276,11 @@ contract SdkEvidenceVectors is SignedDispatchIntegrationTest {
         _read(address(guard), abi.encodeCall(guard.isPublished, (approvedRoot)));
         _read(address(guard), abi.encodeCall(guard.selection, (address(safe))));
         _read(address(guard), abi.encodeCall(guard.selection, (address(lone))));
+        _read(address(guard), abi.encodeCall(guard.selection, (address(a))));
+        _read(
+            address(guard),
+            abi.encodeCall(guard.publishedAuthority, (address(a), guard.selection(address(a)).updateHead))
+        );
         _read(address(guard), abi.encodeCall(guard.publishedAuthority, (address(safe), activationHead)));
         _read(
             address(guard),

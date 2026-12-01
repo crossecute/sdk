@@ -646,6 +646,51 @@ chain or guard. The digests detect damage. They do not show that the contents ar
 emitted, and a missing newest segment looks like an earlier cursor. Disk use grows with the
 guard's logs, including leaves anyone publishes. To restore, copy the directory.
 
+#### Verify an archive
+
+```bash
+crossecute archive verify archive.json
+```
+
+`verify` (`verifyEvidenceArchive`) fails unless, for every Safe in the logs, each executed update
+has its publication and links back to one activation graph that hashes to what its execution
+recorded, and every registered root has all of its leaves. When the config's RPC variable is set
+it also requires the last archived block to have the same hash on chain, each Safe's selection
+there to be the archive's newest update, and each archived publication to hash to
+`publishedAuthority`. Without the variable it checks the archive only against itself, which cannot
+detect a missing newest update or altered signature bytes.
+
+It warns, without failing, about a registered root with no record that passes the registering
+Safe's latest archived graph, or whose Safe never activated. Such a record can still satisfy a
+receiver that selects another graph. Neither mode finds a Safe or a registration whose every log
+is absent.
+
+#### Retrieve from an archive
+
+`ArchivedEvidenceSource(archive, sourceClient, blockNumber)` is an `EvidenceSource` that reads
+logs through the archive's cursor from the archive and later logs from the source RPC, so the RPC
+needs no log history. Blocks the archive covers are never requested from the RPC. Contract reads
+still go to the RPC at `blockNumber`, and every result passes the checks listed under
+[Recover evidence from the guard](#recover-evidence-from-the-guard). The archive does not replace
+the source chain: retrieval needs it to be readable.
+
+For each nested approval of a registration it uses the copy archived at the record's block, or
+the guard's at `blockNumber` where none is archived. If the record fails with those, it checks it
+again with only the guard's. `verify` uses archived approvals only. An archived approval that the guard has since replaced
+matters only for direct delivery: `relayLeaf` ignores the supplied approvals and sends the guard's
+current ones, after checking the live Safe's signatures, while `submitLeaf` uses the supplied ones.
+
+| Command | Prints as JSON |
+| --- | --- |
+| `crossecute archive witness <config> <safe>` | The Safe's selected head, authority hash and encoded graph. |
+| `crossecute archive catch-up <config> <safe> <from-head> [<to-head>]` | The submissions from a receiver's head to the target (the selected head by default), and `submitAuthorityBatch` calldata. |
+| `crossecute archive leaf <config> <transmitter> <root> <leaf-hash> <receiver-rpc-env> <receiver>` | `relayLeaf` calldata for the source transmitter and `submitLeaf` calldata for the receiver, under the graph the receiver selects. |
+
+The commands read the source chain at its finalized block and send no transaction. A command that
+fails prints its error to stderr, writes nothing to stdout and exits with status 1. `leaf` also requires the receiver to accept the transmitter and the leaf to be
+addressed to it. It does not quote the relay fee or check the receiver's nonce, replay state or
+execution window.
+
 ### Signed bootstrap
 
 ```ts

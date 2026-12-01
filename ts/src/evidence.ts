@@ -71,6 +71,31 @@ function requireRegistrationCall(safeTx: SignedSafeTx["safeTx"], transmitter: Ad
   }
 }
 
+/** Returns the guard's approval of `messageHash` by `childSafe`, or throws `InvalidSignedEvidence`. */
+export type ApprovalLookup = (childSafe: Address, messageHash: Hex) => Promise<SignedSafeTx>;
+
+/**
+ * Checks one registration record of `safe` as a signed receiver selecting `authority` does, and returns
+ * the evidence to deliver with the nested approvals its signatures need.
+ */
+export async function requireRegistrationEvidence({ chainId, safe, transmitter, root, authority, signedSafeTx, approvalOf }: {
+  chainId: bigint;
+  safe: Address;
+  transmitter: Address;
+  root: Hex;
+  authority: AuthorityGraph;
+  signedSafeTx: SignedSafeTx;
+  approvalOf: ApprovalLookup;
+}): Promise<{ evidence: SafeTxEvidence; safeTxHash: Hex }> {
+  const { safeTx, signatures } = signedSafeTx;
+  requireRegistrationCall(safeTx, transmitter, root);
+  const safeTxHash = signedSafeTxHash(chainId, safe, safeTx);
+  const nestedApprovals = await requireSafeQuorum({
+    chainId, safe, authority, digest: safeTxHash, signatures, approvalOf,
+  });
+  return { evidence: { signedSafeTx: { safeTx, signatures }, nestedApprovals }, safeTxHash };
+}
+
 /**
  * Reads the signed-mode evidence the guard emits and holds, checking it against contract state at
  * `blockNumber`. Use a finalized block.
@@ -129,6 +154,11 @@ export class EvidenceSource extends AuthoritySource {
     }
   }
 
+  /** The approval sources to try, in order, for a registration recorded at `recordBlock`. */
+  protected approvalLookups(_recordBlock: bigint): readonly ApprovalLookup[] {
+    return [(childSafe, messageHash) => this.approval(childSafe, messageHash)];
+  }
+
   /**
    * The newest `RootRegistrationPublished` of the transmitter's owner that signs `registerRoot(root)` for
    * this transmitter and carries a quorum of `authority`. The transmitter must hold the registration.
@@ -149,19 +179,19 @@ export class EvidenceSource extends AuthoritySource {
     for await (const hits of windows) {
       const logs = [...hits].sort((a, b) => Number(b.blockNumber - a.blockNumber) || b.logIndex - a.logIndex);
       for (const { args: { signedSafeTx }, blockNumber, logIndex } of logs) {
-        try {
-          const { safeTx, signatures } = signedSafeTx as SignedSafeTx;
-          requireRegistrationCall(safeTx, transmitter, root);
-          const safeTxHash = signedSafeTxHash(this.chainId, safe, safeTx);
-          const nestedApprovals = await requireSafeQuorum({
-            chainId: this.chainId, safe, authority, digest: safeTxHash, signatures,
-            approvalOf: (child, messageHash) => this.approval(child, messageHash),
-          });
-          return { evidence: { signedSafeTx: { safeTx, signatures }, nestedApprovals }, safeTxHash, blockNumber, logIndex };
-        } catch (error) {
-          if (!(error instanceof InvalidSignedEvidence)) throw error;
-          rejected.push(`block ${blockNumber} log ${logIndex}: ${error.message}`);
+        const reasons = new Set<string>();
+        for (const approvalOf of this.approvalLookups(blockNumber)) {
+          try {
+            const checked = await requireRegistrationEvidence({
+              chainId: this.chainId, safe, transmitter, root, authority, signedSafeTx: signedSafeTx as SignedSafeTx, approvalOf,
+            });
+            return { ...checked, blockNumber, logIndex };
+          } catch (error) {
+            if (!(error instanceof InvalidSignedEvidence)) throw error;
+            reasons.add(error.message);
+          }
         }
+        rejected.push(`block ${blockNumber} log ${logIndex}: ${[...reasons].join(", ")}`);
       }
     }
     if (!rejected.length) throw new Error(`RPC history is missing ${registrationPublished.name} for ${safe} at ${root}`);
