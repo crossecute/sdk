@@ -1,21 +1,21 @@
 import { IReceiverAuthorityAbi } from "@crossecute/protocol/abi";
 import {
-  type Address, type ContractFunctionReturnType, type Hex, type PublicClient, BaseError, ContractFunctionRevertedError, concatHex, decodeAbiParameters, decodeFunctionData, decodeFunctionResult, encodeAbiParameters,
+  type Address, type ContractFunctionReturnType, type Hex, type PublicClient, concatHex, decodeAbiParameters, decodeFunctionData, decodeFunctionResult, encodeAbiParameters,
   encodeFunctionData, isAddressEqual, keccak256, parseAbi, sliceHex, size, toFunctionSelector, zeroHash,
 } from "viem";
 import { type Call, encodeEvm } from "./encoding.js";
+import { safeSignatureEntries } from "./quorum.js";
+import { isContractRevert } from "./rpc.js";
 import { type SafeTxEnvelope, multiSendCalldata, safeTxHashes } from "./safeTx.js";
 import {
-  type AuthorityGraph, type NestedSafeApproval, authorityGraphHash, authorityRecordHash, signedDispatchTx,
-  requireAuthorityGraph, safeMessageHash,
+  type AuthorityGraph, type NestedSafeApproval, authorityGraphHash, authorityRecordHash, decodeAuthorityGraph,
+  requireAuthorityGraph, safeMessageHash, signedDispatchTx, signedSafeTxHash,
 } from "./signed.js";
 import { signedReceiverAbi, signedTransmitterAbi, sourceAuthorityGuardAbi } from "./signedAbi.js";
 
 const multicallAbi = parseAbi([
   "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[])",
   "function aggregate3Value((address target, bool allowFailure, uint256 value, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[])",
-  "function aggregate((address target, bytes callData)[] calls) payable returns (uint256 blockNumber, bytes[] returnData)",
-  "function tryAggregate(bool requireSuccess, (address target, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[])",
 ]);
 const safeAbi = parseAbi([
   "function execTransaction(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, address refundReceiver, bytes signatures) payable returns (bool success)",
@@ -158,8 +158,7 @@ export async function prepareAuthorityExecution({
   try {
     await check(live);
   } catch (error) {
-    if (!(error instanceof BaseError) || !(error.walk((cause) =>
-      cause instanceof ContractFunctionRevertedError) instanceof ContractFunctionRevertedError)) throw error;
+    if (!isContractRevert(error)) throw error;
     live = await collectLiveSignatures(envelope);
     await check(live);
   }
@@ -174,7 +173,7 @@ export async function prepareAuthorityExecution({
   return execution;
 }
 
-const stageSelector = toFunctionSelector(sourceAuthorityGuardAbi.find((entry) => entry.name === "stageUpdate")!);
+const authorityActivated = sourceAuthorityGuardAbi.find((entry) => entry.name === "AuthorityActivated")!;
 const authorityPublished = sourceAuthorityGuardAbi.find((entry) => entry.name === "AuthorityPublished")!;
 const authorityExecuted = sourceAuthorityGuardAbi.find((entry) => entry.name === "AuthorityUpdateExecuted")!;
 
@@ -196,7 +195,15 @@ function predecessor(submission: AuthoritySubmission, guard: Address): Hex {
   throw new Error("published submission does not contain a recognized authority successor");
 }
 
-type AuthorityRpc = Pick<PublicClient, "readContract" | "getLogs" | "getTransaction">;
+type AuthorityRpc = Pick<PublicClient, "readContract" | "getLogs">;
+
+export type PublishedActivation = {
+  graph: AuthorityGraph;
+  updateHead: Hex;
+  authorityHash: Hex;
+  blockNumber: bigint;
+  logIndex: number;
+};
 
 export type PublishedAuthority = AuthoritySubmission & {
   bytes: Hex;
@@ -206,10 +213,10 @@ export type PublishedAuthority = AuthoritySubmission & {
   logIndex: number;
 };
 
-/** Binds RPC reads to one source block. fromBlock is the earliest possible guard execution. */
+/** Binds RPC reads to one source block. `fromBlock` is the earliest block with a log from the guard. */
 export class AuthoritySource {
   constructor(
-    private readonly rpc: AuthorityRpc,
+    protected readonly rpc: AuthorityRpc,
     readonly chainId: bigint,
     readonly guard: Address,
     readonly blockNumber: bigint,
@@ -226,16 +233,25 @@ export class AuthoritySource {
     });
   }
 
+  /** The nonempty log search results of each block window from `atOrBefore` back to `fromBlock`, newest first. */
+  protected async *logWindows<Log>(
+    atOrBefore: bigint, search: (fromBlock: bigint, toBlock: bigint) => Promise<readonly Log[]>,
+  ): AsyncGenerator<readonly Log[]> {
+    for (let end = atOrBefore < this.blockNumber ? atOrBefore : this.blockNumber; end >= this.fromBlock;) {
+      const start = end - this.fromBlock >= this.logRange ? end - this.logRange + 1n : this.fromBlock;
+      const hits = await search(start, end);
+      if (hits.length) yield hits;
+      end = start - 1n;
+    }
+  }
+
   private async findLog<Log>(
     name: string, sourceSafe: Address, updateHead: Hex, atOrBefore: bigint,
     search: (fromBlock: bigint, toBlock: bigint) => Promise<readonly Log[]>,
   ): Promise<Log> {
-    for (let end = atOrBefore < this.blockNumber ? atOrBefore : this.blockNumber; end >= this.fromBlock;) {
-      const start = end - this.fromBlock >= this.logRange ? end - this.logRange + 1n : this.fromBlock;
-      const hits = await search(start, end);
+    for await (const hits of this.logWindows(atOrBefore, search)) {
       if (hits.length > 1) throw new Error(`multiple ${name} logs for ${updateHead}`);
-      if (hits.length === 1) return hits[0];
-      end = start - 1n;
+      return hits[0];
     }
     throw new Error(`RPC history is missing ${name} for ${sourceSafe} at ${updateHead}`);
   }
@@ -261,7 +277,7 @@ export class AuthoritySource {
     const { submission: bytes } = log.args;
     if (keccak256(bytes) !== hash) throw new Error(`authority publication hash mismatch for ${updateHead}`);
     const submission = decodeAuthoritySubmission(bytes);
-    const actualHead = submissionHash(this.chainId, sourceSafe, submission.evidence.signedSafeTx.safeTx);
+    const actualHead = signedSafeTxHash(this.chainId, sourceSafe, submission.evidence.signedSafeTx.safeTx);
     if (actualHead !== updateHead) throw new Error(`authority submission has the wrong Safe transaction hash for ${updateHead}`);
     requireAuthorityGraph(submission.newGraph, sourceSafe);
     return {
@@ -270,34 +286,40 @@ export class AuthoritySource {
     };
   }
 
+  /**
+   * The graph a Safe activated with at `updateHead`. It must hash to `authorityHash`, which defaults to the
+   * hash `AuthorityUpdateExecuted` records for that head.
+   */
+  async activation(sourceSafe: Address, updateHead: Hex, authorityHash?: Hex): Promise<PublishedActivation> {
+    const args = { sourceSafe, updateHead };
+    const log = await this.findLog(authorityActivated.name, sourceSafe, updateHead, this.blockNumber, (fromBlock, toBlock) => this.rpc.getLogs({
+      address: this.guard, event: authorityActivated, args, fromBlock, toBlock, strict: true,
+    }));
+    const expected = authorityHash ?? (await this.findLog(authorityExecuted.name, sourceSafe, updateHead, log.blockNumber, (fromBlock, toBlock) => this.rpc.getLogs({
+      address: this.guard, event: authorityExecuted, args, fromBlock, toBlock, strict: true,
+    }))).args.authorityHash;
+    const graph = decodeAuthorityGraph(log.args.graph);
+    this.requireWitness(sourceSafe, updateHead, graph, expected);
+    return { graph, updateHead, authorityHash: expected, blockNumber: log.blockNumber, logIndex: log.logIndex };
+  }
+
+  private requireWitness(sourceSafe: Address, updateHead: Hex, graph: AuthorityGraph, authorityHash: Hex): void {
+    requireAuthorityGraph(graph, sourceSafe);
+    if (authorityGraphHash(this.chainId, graph) !== authorityHash) {
+      throw new Error(`authority witness hash mismatch for ${sourceSafe} at ${updateHead}`);
+    }
+  }
+
+  /** The selected graph, from the head's publication or, for an activation, from `AuthorityActivated`. */
   async witness(sourceSafe: Address, selected: AuthoritySelection): Promise<AuthorityGraph> {
     if (selected.authorityHash === zeroHash && selected.updateHead === zeroHash) return { nodes: [] };
     const published = await this.publishedHash(sourceSafe, selected.updateHead);
-    let graph: AuthorityGraph;
-    if (published !== zeroHash) {
-      graph = (await this.loadSubmission(sourceSafe, selected.updateHead, published, this.blockNumber)).newGraph;
-    } else {
-      const updateHead = selected.updateHead;
-      const log = await this.findLog(authorityExecuted.name, sourceSafe, updateHead, this.blockNumber, (fromBlock, toBlock) => this.rpc.getLogs({
-        address: this.guard, event: authorityExecuted, args: { sourceSafe, updateHead }, fromBlock, toBlock, strict: true,
-      }));
-      if (log.args.authorityHash !== selected.authorityHash) throw new Error("activation log has the wrong authority hash");
-      const transaction = await this.rpc.getTransaction({ hash: log.transactionHash });
-      const decodedBatch = decodeFunctionData({ abi: multicallAbi, data: transaction.input });
-      const calls = decodedBatch.functionName === "tryAggregate" ? decodedBatch.args[1] : decodedBatch.args[0];
-      const stage = calls.find(({ target, callData }) => isAddressEqual(target, this.guard) &&
-        sliceHex(callData, 0, 4) === stageSelector &&
-        isAddressEqual(sliceHex(callData, 16, 36), sourceSafe));
-      if (!stage) throw new Error("activation transaction is missing the Safe's staging call");
-      const decoded = decodeFunctionData({ abi: sourceAuthorityGuardAbi, data: stage.callData });
-      if (decoded.functionName !== "stageUpdate") throw new Error("invalid activation staging call");
-      graph = checkedGraph(decoded.args[2]);
+    if (published === zeroHash) {
+      return (await this.activation(sourceSafe, selected.updateHead, selected.authorityHash)).graph;
     }
-    requireAuthorityGraph(graph, sourceSafe);
-    if (authorityGraphHash(this.chainId, graph) !== selected.authorityHash) {
-      throw new Error(`authority witness hash mismatch for ${sourceSafe} at ${selected.updateHead}`);
-    }
-    return graph;
+    const { newGraph } = await this.loadSubmission(sourceSafe, selected.updateHead, published, this.blockNumber);
+    this.requireWitness(sourceSafe, selected.updateHead, newGraph, selected.authorityHash);
+    return newGraph;
   }
 
   /** Walks the published source history from the requested target back to the receiver's head. */
@@ -332,12 +354,6 @@ export async function planAuthorityProposal(
   return buildAuthorityProposal({ ...input, selection, currentGraph, childUpdates, chainId: source.chainId, guard: source.guard });
 }
 
-function submissionHash(chainId: bigint, safe: Address, tx: AuthoritySubmission["evidence"]["signedSafeTx"]["safeTx"]): Hex {
-  const { operation } = tx;
-  if (operation !== 0 && operation !== 1) throw new Error("invalid operation in authority submission");
-  return safeTxHashes({ chainId, safe, tx: { ...tx, operation } }).safeTxHash;
-}
-
 /** Proves retained positions and the nested positions used by each published child vote. */
 export async function planChildUpdates(
   source: AuthoritySource, currentGraph: AuthorityGraph, newGraph: AuthorityGraph,
@@ -364,24 +380,21 @@ export async function planChildUpdates(
     const { evidence } = update;
 
     async function proveVoters(signatures: Hex, digest: Hex, threshold: bigint) {
-      for (let i = 0; i < Number(threshold); i++) {
-        const offset = i * 65;
-        if (sliceHex(signatures, offset + 64, offset + 65) !== "0x00") continue;
-        const child = sliceHex(signatures, offset + 12, offset + 32);
+      for (const { contract } of safeSignatureEntries(signatures, threshold)) {
+        if (!contract) continue;
+        const { owner: child, payload } = contract;
         const named = positions.get(child.toLowerCase());
         if (!named) throw new Error(`published vote does not name nested voter ${child}`);
         const record = await prove(child, named.position, update.blockNumber);
         if (authorityRecordHash(record) !== authorityRecordHash(named.record)) throw new Error("nested voter record mismatch");
-        const at = Number(BigInt(sliceHex(signatures, offset + 32, offset + 64)));
-        const length = Number(BigInt(sliceHex(signatures, at, at + 32)));
         const messageHash = safeMessageHash(source.chainId, child, digest);
-        if (length) {
-          await proveVoters(sliceHex(signatures, at + 32, at + 32 + length), messageHash, record.threshold);
+        if (payload !== "0x") {
+          await proveVoters(payload, messageHash, record.threshold);
         } else {
           const cached = evidence.nestedApprovals.find((approval) =>
             isAddressEqual(approval.childSafe, child) && approval.messageHash === messageHash);
           if (!cached) throw new Error(`published vote is missing approval for ${child}`);
-          const approvalHash = submissionHash(source.chainId, child, cached.approval.safeTx);
+          const approvalHash = signedSafeTxHash(source.chainId, child, cached.approval.safeTx);
           await proveVoters(cached.approval.signatures, approvalHash, record.threshold);
         }
       }

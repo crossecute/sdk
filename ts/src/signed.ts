@@ -1,10 +1,10 @@
 import { ISignedTransmitterAbi } from "@crossecute/protocol/abi";
 import {
-  type AbiParameter, type Address, type ContractFunctionArgs, type Hex, concat, encodeAbiParameters, encodeFunctionData,
-  keccak256, stringToHex, zeroAddress, hashTypedData, zeroHash,
+  type AbiParameter, type Address, type ContractFunctionArgs, type Hex, concat, decodeAbiParameters, encodeAbiParameters,
+  encodeFunctionData, keccak256, stringToHex, zeroAddress, hashTypedData, zeroHash,
 } from "viem";
 import { encodeBootstrap } from "./encoding.js";
-import { type SafeTx, type SafeTxEnvelope } from "./safeTx.js";
+import { type SafeTx, type SafeTxEnvelope, safeTxHashes } from "./safeTx.js";
 import { signedTransmitterAbi, signedReceiverAbi, crossecuteGuardAbi, safeBatchExecutorAbi } from "./signedAbi.js";
 
 export const WIRE_STANDALONE = 1n;
@@ -61,6 +61,14 @@ const bootstrapType = [{ type: "tuple", components: [
 export function encodeExecutionLeaf(leaf: ExecutionLeaf): Hex {
   return encodeAbiParameters(executionFields, [leaf.destination, leaf.nonce, leaf.validAfter, leaf.deadline, leaf.calls, leaf.attributes]);
 }
+/** Inverse of `encodeExecutionLeaf`. Throws on bytes that are not its exact output, which no relay can deliver. */
+export function decodeExecutionLeaf(bytes: Hex): ExecutionLeaf {
+  const [destination, nonce, validAfter, deadline, calls, attributes] = decodeAbiParameters(executionFields, bytes) as
+    [Hex, bigint, bigint, bigint, Hex, readonly Hex[]];
+  const leaf: ExecutionLeaf = { destination, nonce, validAfter, deadline, calls, attributes };
+  if (encodeExecutionLeaf(leaf) !== bytes.toLowerCase()) throw new Error("noncanonical execution leaf");
+  return leaf;
+}
 export function dispatchLeafHash(encodedFields: Hex): Hex { return keccak256(keccak256(encodedFields)); }
 export function executionLeafHash(leaf: ExecutionLeaf): Hex { return dispatchLeafHash(encodeExecutionLeaf(leaf)); }
 /** Replay identity intentionally excludes delivery attributes, matching DispatchLeaves.executionId. */
@@ -101,6 +109,12 @@ export function verifyDispatchProof(hash: Hex, proof: readonly Hex[], root: Hex)
 /** `abi.encode(AuthorityGraph)`, the `authority` field of a bootstrap. */
 export function encodeAuthorityGraph(graph: AuthorityGraph): Hex {
   return encodeAbiParameters([graphType], [graph]);
+}
+/** Inverse of `encodeAuthorityGraph`, refusing any other encoding. The graph's shape is not checked. */
+export function decodeAuthorityGraph(bytes: Hex): AuthorityGraph {
+  const [graph] = decodeAbiParameters([graphType], bytes) as unknown as [AuthorityGraph];
+  if (encodeAuthorityGraph(graph) !== bytes.toLowerCase()) throw new Error("noncanonical authority graph");
+  return graph;
 }
 /** `AuthorityUpdateEncoding.recordHash`. */
 export function authorityRecordHash(record: SafeAuthorityRecord): Hex {
@@ -159,6 +173,13 @@ export function requireAuthorityGraph(graph: AuthorityGraph, root: Address): voi
 /** Safe child-domain hash approved by SignMessageLib. `message` is the original message bytes. */
 export function safeMessageHash(chainId: bigint, childSafe: Address, message: Hex): Hex {
   return hashTypedData({ domain: { chainId, verifyingContract: childSafe }, primaryType: "SafeMessage", types: { SafeMessage: [{ name: "message", type: "bytes" }] }, message: { message } });
+}
+
+/** The Safe transaction hash of ABI-decoded evidence, whose `operation` is not yet narrowed to CALL or DELEGATECALL. */
+export function signedSafeTxHash(chainId: bigint, safe: Address, tx: Omit<SafeTx, "operation"> & { operation: number }): Hex {
+  const { operation } = tx;
+  if (operation !== 0 && operation !== 1) throw new Error("invalid operation in signed Safe transaction");
+  return safeTxHashes({ chainId, safe, tx: { ...tx, operation } }).safeTxHash;
 }
 
 /** Exact provider wire bytes; supplying evidence does not verify signatures or fetch cached approvals. */

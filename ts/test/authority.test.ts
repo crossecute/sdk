@@ -98,22 +98,6 @@ describe("authority updates", () => {
     await expect(prepareAuthorityExecution(input)).rejects.toThrow("no simulation result");
   });
 
-  it("retrieves the activation witness from the staged transaction and rejects a mismatch", async () => {
-    const draft = buildAuthorityProposal({
-      ...base, selection: { updateHead: zeroHash, authorityHash: zeroHash },
-      currentGraph: { nodes: [] }, newGraph: graph, action: { kind: "activate" },
-    });
-    const execution = authorityExecution(draft, multicall, signature);
-    const updateHead = safeTxHashes(draft.envelope).safeTxHash;
-    const readContract = vi.fn().mockResolvedValue(zeroHash);
-    const getLogs = vi.fn().mockResolvedValue([{ args: { authorityHash: selection.authorityHash }, transactionHash: updateHead }]);
-    const getTransaction = vi.fn().mockResolvedValue({ input: execution.data });
-    const source = new AuthoritySource({ readContract, getLogs, getTransaction }, chainId, guard, 100n, 0n);
-    await expect(source.witness(safe, { updateHead, authorityHash: selection.authorityHash })).resolves.toEqual(graph);
-    getLogs.mockResolvedValueOnce([{ args: { authorityHash: oldHead }, transactionHash: updateHead }]);
-    await expect(source.witness(safe, { updateHead, authorityHash: oldHead })).rejects.toThrow("witness hash mismatch");
-  });
-
   it("commits an ownership mutation and rejects a stale witness", () => {
     const input = {
       ...base, selection, currentGraph: graph, newGraph: graphFor(safe, newOwner),
@@ -142,7 +126,6 @@ describe("authority updates", () => {
       getLogs: vi.fn().mockImplementation(async ({ args }) => [{
         args: { submission: submissions.get(args.updateHead) }, blockNumber: 4n, logIndex: 0,
       }]),
-      getTransaction: vi.fn(),
     };
     const receiverRpc = {
       readContract: vi.fn().mockImplementation(async ({ functionName }) => functionName === "selection" ? selection : functionName === "SOURCE_AUTHORITY_GUARD" ? guard : true),
@@ -190,8 +173,7 @@ describe("authority updates", () => {
     const getLogs = vi.fn().mockImplementation(async ({ args }) => [{
       args: { submission: submissions.get(args.updateHead) }, blockNumber: 4n, logIndex: 0,
     }]);
-    const source = new AuthoritySource({ readContract, getLogs, getTransaction: vi.fn() },
-      chainId, guard, 10n, 0n);
+    const source = new AuthoritySource({ readContract, getLogs }, chainId, guard, 10n, 0n);
     const proposal = await planAuthorityProposal(source, {
       safe, nonce: 9n, newGraph: parentGraph(childUpdate.head), action: { kind: "select" },
     });
@@ -231,7 +213,7 @@ describe("authority updates", () => {
       const getLogs = vi.fn().mockImplementation(async ({ args }) => [{
         args: { submission: submissions.get(args.updateHead) }, blockNumber: 4n, logIndex: 0,
       }]);
-      const source = new AuthoritySource({ readContract, getLogs, getTransaction: vi.fn() }, chainId, guard, 10n, 0n);
+      const source = new AuthoritySource({ readContract, getLogs }, chainId, guard, 10n, 0n);
       return planAuthorityProposal(source, { safe, nonce: 9n, newGraph: parentAfter(update.head), action: { kind: "select" } });
     }
 
@@ -261,7 +243,7 @@ describe("authority updates", () => {
       const readContract = vi.fn().mockImplementation(async ({ args }) => ({
         updateHead: args[0] === child ? latest : gPos, authorityHash: zeroHash,
       }));
-      const source = new AuthoritySource({ readContract, getLogs: vi.fn(), getTransaction: vi.fn() }, chainId, guard, 10n, 0n);
+      const source = new AuthoritySource({ readContract, getLogs: vi.fn() }, chainId, guard, 10n, 0n);
       await expect(staleAuthorityChildren(source, parentGraph(oldHead))).resolves.toEqual([
         { safe: child, selectedHead: oldHead, latest: { updateHead: latest, authorityHash: zeroHash } },
       ]);
@@ -277,7 +259,7 @@ describe("authority updates", () => {
     const getLogs = vi.fn().mockImplementation(async ({ args }) => [{
       args: { submission: submissions.get(args.updateHead) }, blockNumber: args.updateHead === second.head ? 7n : 4n, logIndex: 0,
     }]);
-    const source = new AuthoritySource({ readContract, getLogs, getTransaction: vi.fn() }, chainId, guard, 10n, 0n);
+    const source = new AuthoritySource({ readContract, getLogs }, chainId, guard, 10n, 0n);
     await expect(source.successors(safe, oldHead, second.head)).resolves.toHaveLength(2);
     expect(getLogs.mock.calls.map(([{ toBlock }]) => toBlock)).toEqual([10n, 7n]);
     await expect(source.successors(safe, toHex(77, { size: 32 }), second.head)).rejects.toThrow("not an ancestor");

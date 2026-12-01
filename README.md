@@ -8,7 +8,7 @@ flowchart LR
     Sim --> Tx["Build one Safe transaction"] --> Check["Check against the plan"]
 ```
 
-The SDK targets `@crossecute/protocol` 0.4.0.
+The SDK targets `@crossecute/protocol` 0.5.0.
 
 ## Verify a sample Safe transaction
 
