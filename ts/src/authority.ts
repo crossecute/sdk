@@ -177,11 +177,12 @@ const authorityActivated = sourceAuthorityGuardAbi.find((entry) => entry.name ==
 const authorityPublished = sourceAuthorityGuardAbi.find((entry) => entry.name === "AuthorityPublished")!;
 const authorityExecuted = sourceAuthorityGuardAbi.find((entry) => entry.name === "AuthorityUpdateExecuted")!;
 
-function predecessor(submission: AuthoritySubmission, guard: Address): Hex {
+/** The `AuthorityUpdate` a published submission's signed transaction authorizes. */
+function authorityUpdate(submission: AuthoritySubmission, guard: Address) {
   const { to, data, operation } = submission.evidence.signedSafeTx.safeTx;
   if (operation === 0 && isAddressEqual(to, guard)) {
     const update = decodeFunctionData({ abi: sourceAuthorityGuardAbi, data });
-    if (update.functionName === "selectAuthority") return update.args[0].previousUpdateHash;
+    if (update.functionName === "selectAuthority") return update.args[0];
   }
   if (operation === 1) {
     const packed = decodeFunctionData({ abi: safeAbi, data });
@@ -189,7 +190,7 @@ function predecessor(submission: AuthoritySubmission, guard: Address): Hex {
       const [calls] = packed.args;
       const registration = decodeFunctionData({ abi: sourceAuthorityGuardAbi, data: sliceHex(calls, packedCallHeader, packedCallHeader + registrationSize) });
       if (registration.functionName === "registerOwnershipChange" &&
-          isAddressEqual(sliceHex(calls, 1, 21), guard)) return registration.args[0].previousUpdateHash;
+          isAddressEqual(sliceHex(calls, 1, 21), guard)) return registration.args[0];
     }
   }
   throw new Error("published submission does not contain a recognized authority successor");
@@ -280,8 +281,13 @@ export class AuthoritySource {
     const actualHead = signedSafeTxHash(this.chainId, sourceSafe, submission.evidence.signedSafeTx.safeTx);
     if (actualHead !== updateHead) throw new Error(`authority submission has the wrong Safe transaction hash for ${updateHead}`);
     requireAuthorityGraph(submission.newGraph, sourceSafe);
+    const update = authorityUpdate(submission, this.guard);
+    // The guard checks this before it publishes, so it holds for anything the chain published.
+    if (authorityGraphHash(this.chainId, submission.newGraph) !== update.newAuthorityHash) {
+      throw new Error(`authority submission graph differs from the signed authority hash for ${updateHead}`);
+    }
     return {
-      ...submission, bytes, updateHead, previousUpdateHash: predecessor(submission, this.guard),
+      ...submission, bytes, updateHead, previousUpdateHash: update.previousUpdateHash,
       blockNumber: log.blockNumber, logIndex: log.logIndex,
     };
   }
