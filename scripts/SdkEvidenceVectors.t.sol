@@ -294,11 +294,16 @@ contract SdkEvidenceVectors is SignedDispatchIntegrationTest {
         return abi.encode(leaf.destination, leaf.nonce, leaf.validAfter, leaf.deadline, leaf.calls, leaf.attributes);
     }
 
-    /// @dev Records the guard's logs since the last flush as one block, then moves to the next.
+    /// @dev Records the guard's logs since the last flush as one block, with the approval each
+    ///      `NestedSafeApprovalCached` among them announces, then moves to the next.
     function _flush() private {
         Vm.Log[] memory logs = vm.getRecordedLogs();
         for (uint256 i = 0; i < logs.length; ++i) {
             if (logs[i].emitter != address(guard)) continue;
+            if (logs[i].topics[0] == ICrossecuteGuard.NestedSafeApprovalCached.selector) {
+                address child = address(uint160(uint256(logs[i].topics[1])));
+                _read(address(guard), abi.encodeCall(guard.getApproval, (child, logs[i].topics[2])));
+            }
             string memory topics = vm.toString(logs[i].topics[0]);
             for (uint256 j = 1; j < logs[i].topics.length; ++j) {
                 topics = string.concat(topics, ",", vm.toString(logs[i].topics[j]));

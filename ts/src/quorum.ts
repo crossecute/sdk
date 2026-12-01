@@ -1,7 +1,7 @@
 import { type Address, type Hex, concatHex, decodeFunctionData, getAddress, hashMessage, parseAbi, recoverAddress, size, sliceHex, toHex } from "viem";
 import {
-  type AuthorityGraph, type NestedSafeApproval, type SafeAuthorityRecord, type SignedSafeTx, requireAuthorityGraph,
-  safeMessageHash, signedSafeTxHash,
+  type AuthorityGraph, type NestedSafeApproval, type SafeAuthorityRecord, type SignedSafeTx, MAX_SAFE_OWNERS,
+  requireAuthorityGraph, safeMessageHash, signedSafeTxHash,
 } from "./signed.js";
 
 /** Signed evidence a receiver would reject. */
@@ -61,6 +61,56 @@ async function signerOf(digest: Hex, { r, s, v }: SafeSignatureEntry): Promise<A
   } catch {
     throw new InvalidSignedEvidence("signature does not recover");
   }
+}
+
+/** The contract entries that any threshold up to `MAX_SAFE_OWNERS` would read. */
+function contractEntries(signatures: Hex): NonNullable<SafeSignatureEntry["contract"]>[] {
+  // A threshold that parses includes every entry of the thresholds below it.
+  for (let threshold = MAX_SAFE_OWNERS; threshold > 0; threshold--) {
+    try {
+      return safeSignatureEntries(signatures, BigInt(threshold)).flatMap(({ contract }) => contract ? [contract] : []);
+    } catch (error) {
+      if (!(error instanceof InvalidSignedEvidence)) throw error;
+    }
+  }
+  return [];
+}
+
+/**
+ * Visits every cached approval that `signatures` over `digest` could need under any graph, reading each
+ * through `approvalOf`, which returns undefined when there is none. Nothing is verified. `limit` bounds the
+ * contract entries followed, since unverified blobs can nest exponentially; returns false when it was reached.
+ */
+export async function visitNestedApprovals({ chainId, digest, signatures, approvalOf, limit }: {
+  chainId: bigint;
+  digest: Hex;
+  signatures: Hex;
+  approvalOf: (childSafe: Address, messageHash: Hex) => Promise<SignedSafeTx | undefined>;
+  limit: number;
+}): Promise<boolean> {
+  let remaining = limit;
+  async function visit(digest: Hex, signatures: Hex): Promise<boolean> {
+    for (const { owner, payload } of contractEntries(signatures)) {
+      if (remaining-- <= 0) return false;
+      const messageHash = safeMessageHash(chainId, owner, digest);
+      if (payload !== "0x") {
+        if (!await visit(messageHash, payload)) return false;
+        continue;
+      }
+      const approval = await approvalOf(owner, messageHash);
+      if (!approval) continue;
+      let approvalHash: Hex;
+      try {
+        approvalHash = approvalTxHash(chainId, owner, digest, approval);
+      } catch (error) {
+        if (!(error instanceof InvalidSignedEvidence)) throw error;
+        continue;
+      }
+      if (!await visit(approvalHash, approval.signatures)) return false;
+    }
+    return true;
+  }
+  return visit(digest, signatures);
 }
 
 /**
