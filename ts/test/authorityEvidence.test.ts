@@ -1,7 +1,8 @@
-import { type Hex, concatHex, encodeAbiParameters, size, zeroHash } from "viem";
+import { type Hex, concatHex, encodeAbiParameters, encodeFunctionData, keccak256, size, zeroHash } from "viem";
 import { describe, expect, it } from "vitest";
 import {
-  type AuthorityGraph, AuthoritySource, authorityGraphHash, decodeAuthorityGraph, encodeAuthorityGraph,
+  type AuthorityGraph, AuthoritySource, authorityGraphHash, decodeAuthorityGraph, decodeAuthoritySubmission,
+  encodeAuthorityGraph, signedReceiverAbi, sourceAuthorityGuardAbi,
 } from "../src/index.js";
 import {
   type Tamper, chainId, flipByte, guard, lone, receiverGraph, recordedClient, replace, safe, topics, v, vector, without,
@@ -71,6 +72,22 @@ describe("authority successors", () => {
     const selection = await history.selection(safe);
     await expect(history.witness(safe, selection)).resolves.toEqual(updates[1].newGraph);
     expect(updates[1].newGraph).toEqual(receiverGraph);
+  });
+
+  it("rejects a graph its signed update does not name, even when the publication hash agrees", async () => {
+    const { evidence, newGraph, childUpdates } = decodeAuthoritySubmission(v.successor0);
+    const changed = { nodes: newGraph.nodes.map((n, i) => i ? n : { ...n, record: { ...n.record, threshold: 1n } }) };
+    const inputs = signedReceiverAbi.find((e) => e.type === "function" && e.name === "submitAuthority")!.inputs;
+    const bytes = encodeAbiParameters(inputs as never, [evidence, changed, childUpdates] as never);
+    const published = encodeFunctionData({
+      abi: sourceAuthorityGuardAbi, functionName: "publishedAuthority", args: [safe, v.successor0Head],
+    });
+    const history = source({
+      logs: replace(first, { data: encodeAbiParameters([{ type: "bytes" }], [bytes]) }),
+      call: (c) => c.data === published ? { ...c, result: keccak256(bytes) } : c,
+    });
+    await expect(history.successors(safe, v.activationHead, v.successor1Head))
+      .rejects.toThrow("graph differs from the signed authority hash");
   });
 
   it("rejects an altered or missing publication", async () => {

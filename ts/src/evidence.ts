@@ -154,6 +154,19 @@ export class EvidenceSource extends AuthoritySource {
     }
   }
 
+  /** The Safe that owns the transmitter, which must hold the registration of the root. */
+  protected async registrationOwner({ transmitter, root }: RegistrationQuery): Promise<Address> {
+    const at = { address: transmitter, abi: signedTransmitterAbi, blockNumber: this.blockNumber } as const;
+    const [safe, registered] = await Promise.all([
+      this.rpc.readContract({ ...at, functionName: "owner" }),
+      this.rpc.readContract({ ...at, functionName: "isRootRegistered", args: [root] }),
+    ]);
+    if (!registered) {
+      throw new Error(`root ${root} is not registered on ${transmitter} at source block ${this.blockNumber}`);
+    }
+    return safe;
+  }
+
   /** The approval sources to try, in order, for a registration recorded at `recordBlock`. */
   protected approvalLookups(_recordBlock: bigint): readonly ApprovalLookup[] {
     return [(childSafe, messageHash) => this.approval(childSafe, messageHash)];
@@ -163,15 +176,9 @@ export class EvidenceSource extends AuthoritySource {
    * The newest `RootRegistrationPublished` of the transmitter's owner that signs `registerRoot(root)` for
    * this transmitter and carries a quorum of `authority`. The transmitter must hold the registration.
    */
-  async registration({ transmitter, root, authority }: RegistrationQuery): Promise<PublishedRegistration> {
-    const at = { address: transmitter, abi: signedTransmitterAbi, blockNumber: this.blockNumber } as const;
-    const [safe, registered] = await Promise.all([
-      this.rpc.readContract({ ...at, functionName: "owner" }),
-      this.rpc.readContract({ ...at, functionName: "isRootRegistered", args: [root] }),
-    ]);
-    if (!registered) {
-      throw new Error(`root ${root} is not registered on ${transmitter} at source block ${this.blockNumber}`);
-    }
+  async registration(query: RegistrationQuery): Promise<PublishedRegistration> {
+    const { transmitter, root, authority } = query;
+    const safe = await this.registrationOwner(query);
     const rejected: string[] = [];
     const windows = this.logWindows(this.blockNumber, (fromBlock, toBlock) => this.rpc.getLogs({
       address: this.guard, event: registrationPublished, args: { safe, root }, fromBlock, toBlock, strict: true,

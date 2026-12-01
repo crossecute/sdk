@@ -25,9 +25,9 @@ const usage = `usage: crossecute check <plan.json> [safe-tx.json [--safe-tx-hash
        crossecute signed-export <unsigned-bundle.json> <owner> [<owner> ...]
        crossecute scaffold <signed-send|register-root|signed-bootstrap|authority-relay> <config.json> <new-directory>
        crossecute archive <sync|verify> <config.json>
-       crossecute archive witness <config.json> <safe>
-       crossecute archive catch-up <config.json> <safe> <from-head> [<to-head>]
-       crossecute archive leaf <config.json> <transmitter> <root> <leaf-hash> <receiver-rpc-env> <receiver>
+       crossecute archive witness <config.json> <safe> [--offline]
+       crossecute archive catch-up <config.json> <safe> <from-head> [<to-head>] [--offline]
+       crossecute archive leaf <config.json> <transmitter> <root> <leaf-hash> <receiver-rpc-env> <receiver> [--offline]
 
 check verifies a plain-mode plan and prints the Safe transaction hashes. With --safe-tx-hash it also
 fails unless the transaction hashes to that value, such as a claim's attested expected_safe_tx_hash.
@@ -43,7 +43,9 @@ archive sync copies the guard's finalized history, from the config's cursor onwa
 directory. Run it again to continue. verify checks that the archive can recover every Safe's updates and
 every registered root's leaves, and against the chain when the config's RPC variable is set. witness,
 catch-up and leaf print JSON recovered from the archive and checked against the source chain; they send
-nothing.
+nothing. With --offline they read the archive alone, without the source chain, and say so in their output:
+the result is not checked for currency, and leaf then reads only the receiver and returns only the direct
+submission.
 
 Set SAFE_API_KEY to authenticate requests to Safe Queue.`;
 
@@ -141,21 +143,27 @@ async function scaffold(kind: string, configPath: string, directory: string): Pr
   await scaffoldFromConfig(kind, readConfig(configPath), directory, rpcFor);
 }
 
-async function archive(action: string, [configPath, ...args]: string[]): Promise<void> {
+async function archive(action: string, [configPath, ...given]: string[]): Promise<void> {
   const config = readConfig(configPath);
-  const print = (result: object) => console.log(JSON.stringify(result, null, 2));
+  const offline = given.includes("--offline");
+  const args = given.filter((arg) => arg !== "--offline");
+  if (offline && !["witness", "catch-up", "leaf"].includes(action)) throw new Error(usage);
+  const print = (result: object) => {
+    if (offline) console.error("offline: checked against the archive only, not for currency");
+    console.log(JSON.stringify(result, null, 2));
+  };
   if (action === "sync" && !args.length) {
     await syncFromConfig(config, rpcFor);
   } else if (action === "verify" && !args.length) {
     const { rpcEnv } = parseArchiveConfig(config);
     await verifyFromConfig(config, process.env[rpcEnv] ? rpcFor : undefined);
   } else if (action === "witness" && args.length === 1) {
-    print(await witnessFromConfig(config, args[0], rpcFor));
+    print(await witnessFromConfig(config, args[0], rpcFor, { offline }));
   } else if (action === "catch-up" && (args.length === 2 || args.length === 3)) {
-    print(await catchUpFromConfig(config, args[0], args[1], args[2], rpcFor));
+    print(await catchUpFromConfig(config, args[0], args[1], args[2], rpcFor, { offline }));
   } else if (action === "leaf" && args.length === 5) {
     const [transmitter, root, leafHash, receiverRpcEnv, receiver] = args;
-    print(await leafFromConfig(config, { transmitter, root, leafHash, receiverRpcEnv, receiver }, rpcFor));
+    print(await leafFromConfig(config, { transmitter, root, leafHash, receiverRpcEnv, receiver }, rpcFor, { offline }));
   } else {
     throw new Error(usage);
   }
