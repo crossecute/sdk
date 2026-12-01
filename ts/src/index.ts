@@ -3,6 +3,7 @@ export * from "./archiveConfig.js";
 export * from "./archiveSource.js";
 export * from "./archiveSync.js";
 export * from "./authority.js";
+export * from "./authoritySave.js";
 export * from "./bundle.js";
 export * from "./encoding.js";
 export * from "./evidence.js";
