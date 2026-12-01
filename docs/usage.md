@@ -434,6 +434,21 @@ const saved = await loadAuthoritySubmission("/persistent/authority", { chainId, 
 // receiver whose selected head is saved.previousUpdateHash.
 ```
 
+To send the source transaction again, for example after it failed, rebuild the proposal from the saved
+file and prepare it as before. `rebuildAuthorityProposal(source, saved)` reads the Safe's selection and
+current graph from an `AuthoritySource`, and refuses unless the selected head is still the submission's
+`previousUpdateHash`. It returns the `proposal`, `portableSignatures` and `nestedApprovals` that
+`prepareAuthorityExecution` takes. The Safe's nonce and the other state the transaction depends on are
+checked by that call's simulation, and a submission whose nonce another transaction has used cannot be
+sent again.
+
+```ts
+const { proposal, portableSignatures, nestedApprovals } = await rebuildAuthorityProposal(source, saved);
+const call = await prepareAuthorityExecution({
+  rpc, proposal, multicall, portableSignatures, nestedApprovals, collectLiveSignatures,
+});
+```
+
 `saveAuthoritySubmission(directory, record)` writes
 `<directory>/<chainId>/<guard>/submissions/<updateHead>.json` and returns its path. It uses the same
 digest-checked, flushed, never-replaced files as the [archive](#archive-guard-evidence), and the
