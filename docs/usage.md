@@ -593,6 +593,27 @@ replay state. The signatures are checked against `authority` only: a source rela
 against the live Safe, so after an owner change a registration can satisfy one and not the other.
 Approvals are the ones the guard holds at the read block.
 
+### Archive guard evidence
+
+`EvidenceArchive` stores one guard's history on one chain as files under
+`<directory>/<chainId>/<guard>`:
+
+| File | Contents |
+| --- | --- |
+| `manifest.json` | Chain ID, guard and the earliest block with a log from the guard. |
+| `segments/<fromBlock>.json` | Every guard log of one block range, as the RPC returned it, the range's last block number and hash, and the `getApproval` results captured for its registrations. |
+
+Segments are contiguous from the first block, and the last one's end is the cursor. There is no
+separate pointer file: writing a segment is what advances the cursor. Each file is flushed and
+then installed without replacing an existing one. Writing the same contents again succeeds, and
+different contents are refused. A `.tmp-` file left by an interrupted write is ignored.
+
+`EvidenceArchive.open(directory, { chainId, guard })` reads every file. It refuses a file whose
+text differs from its digest, a missing segment before the last, and a file that names another
+chain or guard. The digests detect damage. They do not show that the contents are what the chain
+emitted, and a missing newest segment looks like an earlier cursor. Disk use grows with the
+guard's logs, including leaves anyone publishes. To restore, copy the directory.
+
 ### Signed bootstrap
 
 ```ts
