@@ -57,8 +57,9 @@ function archivedRpc(archive: EvidenceArchive, rpc: SourceRpc): SourceRpc {
 
 /**
  * An `EvidenceSource` that reads archived logs, so the source RPC does not have to serve history. Every
- * result passes the same checks, against contract reads from `rpc` at `blockNumber`. For a registration it
- * first uses the approvals archived at the record's block, then the ones the guard holds now.
+ * result passes the same checks, against contract reads from `rpc` at `blockNumber`. For each nested
+ * approval of a registration it uses the copy archived at the record's block, or the guard's where none is
+ * archived; a record that fails with those is checked again with only the guard's.
  */
 export class ArchivedEvidenceSource extends EvidenceSource {
   /** `logRange` bounds each request `rpc` receives for blocks after the archive's cursor. */

@@ -674,8 +674,9 @@ still go to the RPC at `blockNumber`, and every result passes the checks listed 
 [Recover evidence from the guard](#recover-evidence-from-the-guard). The archive does not replace
 the source chain: retrieval needs it to be readable.
 
-For a registration it first uses the nested approvals archived at the record's block, then the
-ones the guard holds at `blockNumber`. An archived approval that the guard has since replaced
+For each nested approval of a registration it uses the copy archived at the record's block, or
+the guard's at `blockNumber` where none is archived. If the record fails with those, it checks it
+again with only the guard's. `verify` uses archived approvals only. An archived approval that the guard has since replaced
 matters only for direct delivery: `relayLeaf` ignores the supplied approvals and sends the guard's
 current ones, after checking the live Safe's signatures, while `submitLeaf` uses the supplied ones.
 
@@ -685,8 +686,8 @@ current ones, after checking the live Safe's signatures, while `submitLeaf` uses
 | `crossecute archive catch-up <config> <safe> <from-head> [<to-head>]` | The submissions from a receiver's head to the target (the selected head by default), and `submitAuthorityBatch` calldata. |
 | `crossecute archive leaf <config> <transmitter> <root> <leaf-hash> <receiver-rpc-env> <receiver>` | `relayLeaf` calldata for the source transmitter and `submitLeaf` calldata for the receiver, under the graph the receiver selects. |
 
-The commands read the source chain at its finalized block, print nothing on failure and send no
-transaction. `leaf` also requires the receiver to accept the transmitter and the leaf to be
+The commands read the source chain at its finalized block and send no transaction. A command that
+fails prints its error to stderr, writes nothing to stdout and exits with status 1. `leaf` also requires the receiver to accept the transmitter and the leaf to be
 addressed to it. It does not quote the relay fee or check the receiver's nonce, replay state or
 execution window.
 
