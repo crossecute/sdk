@@ -6,7 +6,7 @@ import {
 import { type Call, encodeEvm } from "./encoding.js";
 import { safeSignatureEntries } from "./quorum.js";
 import { isContractRevert } from "./rpc.js";
-import { type SafeTxEnvelope, multiSendCalldata, safeTxHashes } from "./safeTx.js";
+import { type SafeTx, type SafeTxEnvelope, multiSendCalldata, safeTxHashes } from "./safeTx.js";
 import {
   type AuthorityGraph, type NestedSafeApproval, authorityGraphHash, authorityRecordHash, decodeAuthorityGraph,
   requireAuthorityGraph, safeMessageHash, signedDispatchTx, signedSafeTxHash,
@@ -396,6 +396,39 @@ export async function planAuthorityProposal(
   const currentGraph = await source.witness(input.safe, selection);
   const childUpdates = input.childUpdates ?? await planChildUpdates(source, currentGraph, input.newGraph);
   return buildAuthorityProposal({ ...input, selection, currentGraph, childUpdates, chainId: source.chainId, guard: source.guard });
+}
+
+/**
+ * What a saved submission needs to prepare its execution again: the proposal it came from, with the current
+ * graph read from `source`, and the signatures and nested approvals to pass to `prepareAuthorityExecution`.
+ * The Safe's selected head must still be the submission's predecessor.
+ */
+export async function rebuildAuthorityProposal(
+  source: Pick<AuthoritySource, "chainId" | "guard" | "selection" | "witness">, record: AuthoritySubmissionRecord,
+) {
+  if (source.chainId !== record.chainId || !isAddressEqual(source.guard, record.guard)) {
+    throw new Error("the saved submission belongs to another chain or guard");
+  }
+  const { evidence, newGraph, childUpdates, previousUpdateHash } = checkedAuthoritySubmission(record);
+  const selection = await source.selection(record.safe);
+  if (selection.updateHead !== previousUpdateHash) {
+    throw new Error(`${record.safe} now selects ${selection.updateHead}, not ${previousUpdateHash}: the saved submission is no longer its next update`);
+  }
+  const proposal: AuthorityProposal = {
+    envelope: { chainId: record.chainId, safe: record.safe, tx: narrowedSafeTx(evidence.signedSafeTx.safeTx) },
+    guard: record.guard, currentGraph: await source.witness(record.safe, selection), newGraph, childUpdates,
+  };
+  const nestedApprovals: NestedSafeApproval[] = evidence.nestedApprovals.map((entry) => ({
+    ...entry, approval: { ...entry.approval, safeTx: narrowedSafeTx(entry.approval.safeTx) },
+  }));
+  return { proposal, portableSignatures: evidence.signedSafeTx.signatures, nestedApprovals };
+}
+
+/** An ABI-decoded Safe transaction with its `operation` narrowed to CALL or DELEGATECALL. */
+function narrowedSafeTx(tx: Omit<SafeTx, "operation"> & { operation: number }): SafeTx {
+  const { operation } = tx;
+  if (operation !== 0 && operation !== 1) throw new Error("invalid operation in signed Safe transaction");
+  return { ...tx, operation };
 }
 
 /** Proves retained positions and the nested positions used by each published child vote. */

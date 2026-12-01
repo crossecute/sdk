@@ -7,8 +7,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type AuthorityGraph, type AuthorityProposal, type AuthoritySubmissionRecord, type ChildUpdate, type NestedSafeApproval,
-  EvidenceArchive, authorityGraphHash, authoritySubmissionRecord, buildAuthorityProposal, decodeAuthoritySubmission,
-  loadAuthoritySubmission, prepareAuthorityExecution, safeTxHashes, saveAuthoritySubmission, signedDispatchTx, signedReceiverAbi,
+  EvidenceArchive, authorityExecution, authorityGraphHash, authoritySubmissionRecord, buildAuthorityProposal, decodeAuthoritySubmission,
+  loadAuthoritySubmission, prepareAuthorityExecution, rebuildAuthorityProposal, safeTxHashes, saveAuthoritySubmission, signedDispatchTx, signedReceiverAbi,
 } from "../src/index.js";
 import { writeOnce } from "../src/files.js";
 
@@ -194,5 +194,42 @@ describe("saved authority submissions", () => {
     await saveAuthoritySubmission(directory, record);
     expect((await EvidenceArchive.open(directory, scope)).cursor).toBe(9n);
     expect((await loadAuthoritySubmission(directory, keyOf(record))).bytes).toBe(record.bytes);
+  });
+
+  describe("rebuilding the proposal", () => {
+    const source = (updateHead = oldHead, overrides: object = {}) => ({
+      chainId, guard,
+      selection: vi.fn().mockResolvedValue({ updateHead, authorityHash: selection.authorityHash }),
+      witness: vi.fn().mockResolvedValue(graph),
+      ...overrides,
+    });
+
+    it.each([["select", select], ["ownership", ownership], ["select with a child update", () => select([childUpdate])]])(
+      "prepares the same execution again from a saved %s submission", async (_, build) => {
+        const proposal = build();
+        const portable = signature;
+        const original = authorityExecution(proposal, multicall, portable, portable, [approval]);
+        await prepare(directory, proposal, undefined, portable, [approval]);
+        const saved = await loadAuthoritySubmission(directory, keyOf(authoritySubmissionRecord(proposal, portable, [approval])));
+
+        const { proposal: rebuilt, portableSignatures, nestedApprovals } = await rebuildAuthorityProposal(source(), saved);
+        expect(safeTxHashes(rebuilt.envelope)).toEqual(safeTxHashes(proposal.envelope));
+        expect(authorityExecution(rebuilt, multicall, portableSignatures, portableSignatures, nestedApprovals)).toEqual(original);
+        // The rebuilt inputs go straight back into `prepareAuthorityExecution`, which saves the same bytes again.
+        await prepareAuthorityExecution({
+          rpc: { readContract: vi.fn().mockResolvedValue(undefined), call: vi.fn().mockResolvedValue({ data: simulated() }) },
+          proposal: rebuilt, multicall, portableSignatures, nestedApprovals, collectLiveSignatures: async () => portableSignatures,
+          saveSubmission: (record) => saveAuthoritySubmission(directory, record),
+        });
+      },
+    );
+
+    it("refuses a submission that is no longer the Safe's next update, or belongs elsewhere", async () => {
+      const record = authoritySubmissionRecord(select(), signature);
+      await expect(rebuildAuthorityProposal(source(toHex(9, { size: 32 })), record)).rejects.toThrow("no longer its next update");
+      await expect(rebuildAuthorityProposal(source(oldHead, { chainId: 11n }), record)).rejects.toThrow("another chain or guard");
+      await expect(rebuildAuthorityProposal(source(oldHead, { guard: address(40) }), record)).rejects.toThrow("another chain or guard");
+      await expect(rebuildAuthorityProposal(source(), { ...record, safe: address(30) })).rejects.toThrow("wrong Safe transaction hash");
+    });
   });
 });
