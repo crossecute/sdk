@@ -608,6 +608,38 @@ separate pointer file: writing a segment is what advances the cursor. Each file 
 then installed without replacing an existing one. Writing the same contents again succeeds, and
 different contents are refused. A `.tmp-` file left by an interrupted write is ignored.
 
+```bash
+crossecute archive sync archive.json
+```
+
+```json
+{
+  "directory": "/persistent/authority",
+  "chainId": "1",
+  "guard": "0x387a1551f6a7fB45E2f23Ed17C398f877Ad3Fb9a",
+  "guardFromBlock": "21000000",
+  "rpcEnv": "MAINNET_RPC_URL"
+}
+```
+
+`sync` (`syncEvidenceArchive`) makes one pass from the cursor to the RPC's finalized block and
+exits, so run it again on a timer. It stores every log the guard emitted, for any Safe, including
+leaves anyone published. It refuses an RPC that serves another chain, has no contract at the guard,
+or returns another hash for the last archived block. `guardFromBlock` is fixed by the first run.
+
+For each `RootRegistrationPublished`, it reads `getApproval` for every nested approval the
+signatures could need under any authority graph, at the registration's block, because a child can
+overwrite one later. A second overwrite within that block still wins. A reverting read means the
+guard holds none. The walk follows at most 1,024 contract signature entries per record, since
+anyone can emit a record whose blob nests exponentially, and `sync` reports a record it cut short.
+
+Each segment covers up to `segmentBlocks` blocks (default 10,000) and is written only after all of
+its reads succeeded. After any failure, run `sync` again. `logRange` (default 10,000) is the most
+blocks per log request; a refused request is retried over half as many. The RPC must serve the
+guard's logs from `guardFromBlock` and contract state at the finalized block and at every
+registration's block, so it usually needs archive state. A log an RPC silently omits is stored as
+absent.
+
 `EvidenceArchive.open(directory, { chainId, guard })` reads every file. It refuses a file whose
 text differs from its digest, a missing segment before the last, and a file that names another
 chain or guard. The digests detect damage. They do not show that the contents are what the chain

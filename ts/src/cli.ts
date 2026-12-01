@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { promisify } from "node:util";
 import { createPublicClient, formatEther, http } from "viem";
+import { syncFromConfig } from "./archiveConfig.js";
 import { parseDeliveryBundle, serializeDeliveryBundle } from "./bundle.js";
 import { parseProducerPin } from "./forgeAttest.js";
 import { attestPinned } from "./forgeAttestRunner.js";
@@ -21,6 +22,7 @@ const usage = `usage: crossecute check <plan.json> [safe-tx.json [--safe-tx-hash
        crossecute signed-confirm <unsigned-bundle.json> <owner> (--attest <attest.toml> --producer <repo>@<commit> | --no-attest)
        crossecute signed-export <unsigned-bundle.json> <owner> [<owner> ...]
        crossecute scaffold <signed-send|register-root|signed-bootstrap|authority-relay> <config.json> <new-directory>
+       crossecute archive sync <config.json>
 
 check verifies a plain-mode plan and prints the Safe transaction hashes. With --safe-tx-hash it also
 fails unless the transaction hashes to that value, such as a claim's attested expected_safe_tx_hash.
@@ -31,6 +33,9 @@ scaffold reads chain state at the config's sourceBlock and writes <new-directory
 <new-directory>/attest.toml, a Forge Attest claim on the SDK's producer script for that kind, which
 derives the Safe transaction from the input on the pinned fork. For signed-send and register-root it
 also writes <new-directory>/unsigned-bundle.json for signed-propose. Run it from the ops repo's root.
+
+archive sync copies the guard's finalized history, from the config's cursor onward, into the config's
+directory. Run it again to continue.
 
 Set SAFE_API_KEY to authenticate requests to Safe Queue.`;
 
@@ -116,17 +121,25 @@ function check(planPath: string, safeTxPath?: string, expectedSafeTxHash?: strin
   console.log(`  safeTxHash:   ${safeTxHash}`);
 }
 
+const readConfig = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
+
+function rpcFor(rpcEnv: string) {
+  const url = process.env[rpcEnv];
+  if (!url) throw new Error(`${rpcEnv} is required`);
+  return createPublicClient({ transport: http(url) });
+}
+
 async function scaffold(kind: string, configPath: string, directory: string): Promise<void> {
-  await scaffoldFromConfig(kind, JSON.parse(readFileSync(configPath, "utf8")), directory, (rpcEnv) => {
-    const url = process.env[rpcEnv];
-    if (!url) throw new Error(`${rpcEnv} is required`);
-    return createPublicClient({ transport: http(url) });
-  });
+  await scaffoldFromConfig(kind, readConfig(configPath), directory, rpcFor);
 }
 
 async function main([command, path, ...args]: string[]): Promise<void> {
   if (!path) throw new Error(usage);
   if (command === "scaffold" && args.length === 2) return scaffold(path, args[0], args[1]);
+  if (command === "archive" && path === "sync" && args.length === 1) {
+    await syncFromConfig(readConfig(args[0]), rpcFor);
+    return;
+  }
   if (command === "check" && args.length <= 1) return check(path, args[0]);
   if (command === "check" && args.length === 3 && args[1] === "--safe-tx-hash") return check(path, args[0], args[2]);
   if (["signed-propose", "signed-confirm", "signed-export"].includes(command)) return signedQueue(command, path, args);

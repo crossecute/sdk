@@ -1,4 +1,6 @@
 export * from "./archive.js";
+export * from "./archiveConfig.js";
+export * from "./archiveSync.js";
 export * from "./authority.js";
 export * from "./bundle.js";
 export * from "./encoding.js";
