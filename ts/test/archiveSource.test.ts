@@ -300,6 +300,7 @@ describe("archive commands", () => {
         isSourceTransmitter: accepts,
         selection: { updateHead: v.successor1Head, authorityHash: authorityGraphHash(chainId, receiverGraph) },
         graph: receiverGraph,
+        SOURCE_AUTHORITY_GUARD: guard,
       })[functionName],
     });
     const clients = (destinationClient = destination()) => (env: string) =>
@@ -320,6 +321,86 @@ describe("archive commands", () => {
     expect(leaf.submitCalldata).toBe(v.submitCalldata);
   });
 
+  describe("offline", () => {
+    const noSource = (destinationClient: unknown) => (env: string) => {
+      if (env === "SOURCE_RPC_URL") throw new Error("the source RPC was used");
+      return destinationClient as never;
+    };
+    const args = (receiver: string) =>
+      ({ transmitter, root: v.root, leafHash: v.firstLeafHash, receiverRpcEnv: "BASE_RPC_URL", receiver });
+
+    it("prints witnesses, catch-up and the direct submission without the source chain", async () => {
+      const { at, receiver, destination } = await setup();
+      const clients = noSource(destination());
+      const witness = await witnessFromConfig(config(at), lone, clients, { offline: true });
+      expect(witness).toMatchObject({ graph: v.loneGraph, archiveCursor: "20", checked: "archive only" });
+      expect(witness).not.toHaveProperty("sourceBlock");
+      expect(witness.note).toContain("not confirmed by the chain");
+
+      const catchUp = await catchUpFromConfig(config(at), safe, v.activationHead, undefined, clients, { offline: true });
+      expect(catchUp).toMatchObject({ toHead: v.successor1Head, archiveCursor: "20", checked: "archive only" });
+      expect(catchUp.updates.map((u) => u.submission)).toEqual([v.successor0, v.successor1]);
+      await expect(catchUpFromConfig(config(at), safe, v.successor0Head, v.successor1Head, clients, { offline: true }))
+        .resolves.toMatchObject({ updates: [{ submission: v.successor1 }] });
+      await expect(catchUpFromConfig(config(at), safe, v.successor1Head, undefined, clients, { offline: true }))
+        .resolves.toMatchObject({ updates: [], submitCalldata: undefined });
+      await expect(catchUpFromConfig(config(at), safe, v.successor1Head, v.activationHead, clients, { offline: true }))
+        .rejects.toThrow("is not an ancestor");
+
+      const leaf = await leafFromConfig(config(at), args(receiver), clients, { offline: true });
+      expect(leaf).toMatchObject({ submitCalldata: v.submitCalldata, archiveCursor: "20", checked: "archive only" });
+      expect(leaf).not.toHaveProperty("relayCalldata");
+    });
+
+    it("keeps the chain-backed output as it was", async () => {
+      const { at, receiver, clients } = await setup();
+      const online = await leafFromConfig(config(at), args(receiver), clients());
+      expect(Object.keys(online)).toEqual([
+        "transmitter", "root", "leafHash", "receiver", "destinationChainId", "sourceBlock", "nonce", "relayCalldata", "submitCalldata",
+      ]);
+      await expect(witnessFromConfig(config(at), lone, clients())).resolves.not.toHaveProperty("checked");
+    });
+
+    it("refuses a Safe it holds nothing of, a receiver of another guard and an archive it cannot read", async () => {
+      const { at, receiver, destination } = await setup();
+      await expect(witnessFromConfig(config(at), transmitter, noSource(destination()), { offline: true }))
+        .rejects.toThrow("has no selected authority");
+      const elsewhere = (id = BASE) => ({ ...destination(true, id), readContract: async (call: any) =>
+        call.functionName === "SOURCE_AUTHORITY_GUARD" ? lone : destination(true, id).readContract(call) });
+      await expect(leafFromConfig(config(at), args(receiver), noSource(elsewhere()), { offline: true }))
+        .rejects.toThrow("follows guard");
+      await expect(leafFromConfig(config(at), args(receiver), noSource(destination(false)), { offline: true }))
+        .rejects.toThrow("does not accept transmitter");
+      await expect(leafFromConfig(config(at), args(receiver), noSource(destination(true, 1)), { offline: true }))
+        .rejects.toThrow("is not addressed to receiver");
+      await expect(witnessFromConfig(config(join(directory, "absent")), lone, noSource(destination()), { offline: true }))
+        .rejects.toThrow("no archive of guard");
+    });
+
+    it("prints a failure to stderr only and refuses the flag on other commands", async () => {
+      const file = join(directory, "archive.json");
+      await writeFile(file, JSON.stringify(config(join(directory, "absent"))));
+      const argv = process.argv;
+      const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+      const stdout = vi.spyOn(console, "log").mockImplementation(() => {});
+      const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        for (const command of [["witness", file, lone, "--offline"], ["sync", file, "--offline"]]) {
+          process.argv = ["node", "crossecute", "archive", ...command];
+          vi.resetModules();
+          await import("../src/cli.js");
+        }
+        expect(stdout).not.toHaveBeenCalled();
+        expect(stderr).toHaveBeenNthCalledWith(1, expect.stringContaining("no archive of guard"));
+        expect(stderr).toHaveBeenNthCalledWith(2, expect.stringContaining("usage: crossecute"));
+        expect(exit).toHaveBeenCalledTimes(2);
+      } finally {
+        process.argv = argv;
+        vi.restoreAllMocks();
+      }
+    });
+  });
+
   it("refuses another receiver, destination chain or source chain", async () => {
     const { at, receiver, destination, clients } = await setup();
     const args = { transmitter, root: v.root, leafHash: v.firstLeafHash, receiverRpcEnv: "BASE_RPC_URL", receiver };
@@ -338,6 +419,7 @@ describe("archive commands", () => {
     const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       // Importing the CLI runs it.
+      vi.resetModules();
       await import("../src/cli.js");
       expect(stdout).not.toHaveBeenCalled();
       expect(stderr).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("no archive of guard"));
@@ -426,5 +508,15 @@ describe("large evidence", () => {
     expect((await alone.successors(rootSafe, activationHead, head))[0].bytes).toBe(submission);
     expect(encodeAuthorityGraph((await alone.activation(rootSafe, activationHead)).graph)).toBe(activationGraph);
     await expect(alone.selection(rootSafe)).resolves.toEqual({ updateHead: head, authorityHash: hashes[1] });
+
+    // Through the commands, with no source RPC.
+    const config = { directory: at, chainId: "10", guard, guardFromBlock: "0", rpcEnv: "SOURCE_RPC_URL" };
+    const noRpc = () => { throw new Error("the source RPC was used"); };
+    const witness = await witnessFromConfig(config, rootSafe, noRpc, { offline: true });
+    expect(witness.graph).toBe(encodeAuthorityGraph(next));
+    expect(size(witness.graph)).toBeGreaterThan(64 * 1024);
+    const catchUp = await catchUpFromConfig(config, rootSafe, activationHead, undefined, noRpc, { offline: true });
+    expect(catchUp.updates.map((u) => u.submission)).toEqual([submission]);
+    expect(catchUp.submitCalldata).toBeDefined();
   });
 });
