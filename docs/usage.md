@@ -671,13 +671,13 @@ is absent.
 logs through the archive's cursor from the archive and later logs from the source RPC, so the RPC
 needs no log history. Blocks the archive covers are never requested from the RPC. Contract reads
 still go to the RPC at `blockNumber`, and every result passes the checks listed under
-[Recover evidence from the guard](#recover-evidence-from-the-guard). The archive does not replace
-the source chain: retrieval needs it to be readable.
+[Recover evidence from the guard](#recover-evidence-from-the-guard). This retrieval needs the
+source chain to be readable; [offline retrieval](#retrieve-without-the-source-chain) does not.
 
 For each nested approval of a registration it uses the copy archived at the record's block, or
 the guard's at `blockNumber` where none is archived. If the record fails with those, it checks it
-again with only the guard's. `verify` uses archived approvals only. An archived approval that the guard has since replaced
-matters only for direct delivery: `relayLeaf` ignores the supplied approvals and sends the guard's
+again with only the guard's. `verify` uses archived approvals only. An archived approval that the
+guard has since replaced matters only for direct delivery: `relayLeaf` ignores the supplied approvals and sends the guard's
 current ones, after checking the live Safe's signatures, while `submitLeaf` uses the supplied ones.
 
 | Command | Prints as JSON |
@@ -686,10 +686,37 @@ current ones, after checking the live Safe's signatures, while `submitLeaf` uses
 | `crossecute archive catch-up <config> <safe> <from-head> [<to-head>]` | The submissions from a receiver's head to the target (the selected head by default), and `submitAuthorityBatch` calldata. |
 | `crossecute archive leaf <config> <transmitter> <root> <leaf-hash> <receiver-rpc-env> <receiver>` | `relayLeaf` calldata for the source transmitter and `submitLeaf` calldata for the receiver, under the graph the receiver selects. |
 
-The commands read the source chain at its finalized block and send no transaction. A command that
-fails prints its error to stderr, writes nothing to stdout and exits with status 1. `leaf` also requires the receiver to accept the transmitter and the leaf to be
+Without `--offline` the commands read the source chain at its finalized block. None sends a
+transaction. A command that fails prints its error to stderr, writes nothing to stdout and exits
+with status 1. `leaf` also requires the receiver to accept the transmitter and the leaf to be
 addressed to it. It does not quote the relay fee or check the receiver's nonce, replay state or
 execution window.
+
+##### Retrieve without the source chain
+
+`witness`, `catch-up` and `leaf` take `--offline` to read the archive alone, for when the source
+chain cannot be reached and a destination still needs delivery. `OfflineEvidenceSource(archive)` is
+the same reader behind them. It answers the guard's `selection`, `publishedAuthority` and
+`isPublished` from the archive's own logs, as of the archive's cursor, so it checks the archive
+against itself and not against the chain. The output carries `archiveCursor`, `checked: "archive
+only"` and a note, in place of `sourceBlock`, and the command repeats the point on stderr. An
+offline result:
+
+- cannot show that a newer update exists, or that the newest segment is complete: `witness` and
+  the default target of `catch-up` are the newest update the archive holds;
+- rests on logs the chain has not confirmed: altered signature or approval bytes pass, since the
+  Safe transaction hash does not cover them, while a graph that differs from the signed authority
+  hash, or a Safe transaction hash that differs from its head, is refused;
+- is safe to submit: a receiver verifies the signatures of whatever is delivered to it, and the
+  source guard checks a witness against its stored selection when an update executes, so a wrong
+  result fails there. It is not safe to treat as current.
+
+`catch-up --offline` fails with "not an ancestor" when the archive lacks a link between the two
+heads, for example from a sync that ended early; finish the sync and retry. `leaf --offline` reads
+only the receiver, on its own RPC. It takes the registering Safe from the receiver's selected graph,
+requires the receiver to follow the archive's guard, uses archived approvals only and returns only
+`submitCalldata`. A relay needs the source chain, which checks the live Safe, so `relayCalldata` is
+left out. An offline `leaf` does not confirm that the transmitter registered the root.
 
 ### Signed bootstrap
 
