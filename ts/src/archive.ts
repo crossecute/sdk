@@ -180,10 +180,12 @@ export class EvidenceArchive {
     });
     const m = object(manifest, ["version", "chainId", "guard", "fromBlock"], manifestPath);
     if (m.version !== "1") throw new Error(`${manifestPath}: unsupported archive version`);
-    if (uint(m.chainId, manifestPath) !== chainId || address(m.guard, manifestPath) !== getAddress(guard)) {
+    if (uint(m.chainId, `${manifestPath}.chainId`) !== chainId ||
+        address(m.guard, `${manifestPath}.guard`) !== getAddress(guard)) {
       throw new Error(`${manifestPath}: belongs to another chain or guard`);
     }
-    const archive = new EvidenceArchive(path, { chainId, guard: getAddress(guard), fromBlock: uint(m.fromBlock, manifestPath) });
+    const fromBlock = uint(m.fromBlock, `${manifestPath}.fromBlock`);
+    const archive = new EvidenceArchive(path, { chainId, guard: getAddress(guard), fromBlock });
     // Interrupted writes leave only `.tmp-` files, which no read uses.
     const starts = (await readdir(join(path, segmentDirectory)))
       .flatMap((name) => /^(0|[1-9][0-9]*)\.json$/.exec(name)?.slice(1, 2) ?? [])

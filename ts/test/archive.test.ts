@@ -1,7 +1,7 @@
 import { cp, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Hex, toHex } from "viem";
+import { type Hex, keccak256, stringToHex, toHex } from "viem";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type ArchiveScope, type ArchiveSegment, EvidenceArchive } from "../src/index.js";
 import { chainId, child, guard, lone } from "./evidenceVector.js";
@@ -104,6 +104,17 @@ describe("evidence archive files", () => {
       await expect(EvidenceArchive.open(directory, other)).rejects.toThrow("belongs to another chain or guard");
       await cp(join(archive.path, "manifest.json"), join(foreign.path, "manifest.json"));
       await expect(EvidenceArchive.open(directory, other)).rejects.toThrow("belongs to another chain or guard");
+    }
+  });
+
+  it("names the manifest field it cannot read", async () => {
+    const path = join((await twoSegments()).path, "manifest.json");
+    const { body } = JSON.parse(await readFile(path, "utf8"));
+    for (const field of ["chainId", "guard", "fromBlock"]) {
+      // A well-formed file, digest included, holding one unreadable field.
+      const text = JSON.stringify({ ...body, [field]: "x" });
+      await writeFile(path, `{"keccak256":"${keccak256(stringToHex(text))}","body":${text}}\n`);
+      await expect(EvidenceArchive.open(directory, scope)).rejects.toThrow(`manifest.json.${field}: not`);
     }
   });
 
