@@ -733,6 +733,40 @@ Safe's latest archived graph, or whose Safe never activated. Such a record can s
 receiver that selects another graph. Neither mode finds a Safe or a registration whose every log
 is absent.
 
+#### Check an archive's progress
+
+```bash
+crossecute archive status archive.json [--max-lag <blocks>]
+```
+
+`status` (`statusFromConfig`) prints JSON on stdout and writes nothing. It opens the archive, which
+checks every file as `verify` does, so a missing segment or a damaged file fails it:
+
+```json
+{
+  "chainId": "1",
+  "guard": "0x387a1551f6a7fB45E2f23Ed17C398f877Ad3Fb9a",
+  "firstBlock": "21000000",
+  "cursor": "21010000",
+  "segments": 1,
+  "finalizedBlock": "21010400",
+  "lag": "400"
+}
+```
+
+`cursor` is the last archived block and is absent while the archive holds none. `finalizedBlock` and
+`lag` appear only when the config's RPC variable is set, and then the RPC must serve the config's chain.
+`lag` is the number of finalized blocks the archive does not hold yet: the finalized block minus the
+cursor, or minus the block before `firstBlock` while the archive is empty, and never below 0. An
+archive that has never synced therefore lags by every finalized block since `firstBlock`, and an empty
+archive whose first block is not finalized yet lags by 0, as `sync` reports there is nothing to archive.
+
+With `--max-lag`, `status` fails when `lag` is larger than the limit, with the lag, the finalized block
+and the cursor in the error, and prints nothing to stdout. `--max-lag 0` requires the archive to hold
+every finalized block. Without the RPC variable the lag cannot be measured, so `--max-lag` fails too,
+instead of passing unchecked. `status` does not compare the archive with the chain's contents; `verify`
+does.
+
 #### Retrieve from an archive
 
 `ArchivedEvidenceSource(archive, sourceClient, blockNumber)` is an `EvidenceSource` that reads
@@ -815,6 +849,7 @@ The tests check these against the node, through the commands:
 | The finalized block | `sync` stops at the node's finalized block and the next run takes what has finalized since. |
 | `verify`, `witness`, `catch-up` | Output matches the graphs and heads the replay recorded. `verify` passes alone and against the chain. |
 | The approval at the registration's block | `sync` reads `getApproval` at that block. With a receiver selecting the first graph, `leaf` delivers the first approval, which the guard has since replaced, and the replacement alone fails that graph. With the later graph it still delivers the first. |
+| `status` | After an interrupted `sync`, it reports the partial cursor and the finalized block's lag, and `--max-lag 3` exits 1. After a rerun it reports lag 0 and `--max-lag 0` passes. It adds no file to the archive. |
 | A restored copy | The archive is copied, `verify` and `leaf --offline` run from the copy, and `sync` continues it. |
 | `--offline` | `witness`, `catch-up` and `leaf` send the source node no request. `leaf` asks the receiver only for its own reads. |
 | A provider that silently drops logs | `sync` succeeds and `verify` fails, as described above under [Archive guard evidence](#archive-guard-evidence). Only a missing log the archive's own checks need is detected. |

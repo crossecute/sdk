@@ -1,7 +1,7 @@
 import { type Address, type PublicClient, isAddressEqual } from "viem";
 import { EvidenceArchive } from "./archive.js";
 import { ArchivedEvidenceSource, OfflineEvidenceSource, verifyEvidenceArchive } from "./archiveSource.js";
-import { type SyncClient, syncEvidenceArchive } from "./archiveSync.js";
+import { type SyncClient, finalizedBlock, syncEvidenceArchive } from "./archiveSync.js";
 import { receiverAuthoritySelection, submitAuthorityBatchCalldata } from "./authority.js";
 import { encodeEvm } from "./encoding.js";
 import { address, object, text, uint, word } from "./json.js";
@@ -67,14 +67,52 @@ export async function verifyFromConfig(
   return report;
 }
 
+export type ArchiveStatus = {
+  chainId: string;
+  guard: Address;
+  /** The config's `guardFromBlock`. */
+  firstBlock: string;
+  /** The last archived block; absent while the archive holds none. */
+  cursor?: string;
+  segments: number;
+  /** Present only when the config's RPC variable is set. */
+  finalizedBlock?: string;
+  /** Finalized blocks the archive does not hold yet; the whole range from `firstBlock` while it is empty. */
+  lag?: string;
+};
+
+/**
+ * `crossecute archive status <config> [--max-lag <blocks>]`. Reads the archive, checking every file as `verify`
+ * does, and the chain's finalized block when `rpcFor` is given; writes nothing. Throws when the lag exceeds
+ * `maxLag`, and when `maxLag` is given without an RPC to measure it.
+ */
+export async function statusFromConfig(
+  value: unknown, rpcFor: ArchiveClients | undefined, { maxLag }: { maxLag?: bigint } = {},
+): Promise<ArchiveStatus> {
+  const config = parseArchiveConfig(value);
+  if (maxLag !== undefined && !rpcFor) throw new Error(`--max-lag needs ${config.rpcEnv} to be set`);
+  const archive = await EvidenceArchive.open(config.directory, config);
+  const { cursor, nextBlock, segments, scope } = archive;
+  const status: ArchiveStatus = {
+    chainId: scope.chainId.toString(), guard: scope.guard, firstBlock: scope.fromBlock.toString(),
+    ...(cursor === undefined ? {} : { cursor: cursor.toString() }), segments: segments.length,
+  };
+  if (!rpcFor) return status;
+  const finalized = await finalizedBlock(rpcFor(config.rpcEnv), config.chainId);
+  const lag = finalized >= nextBlock ? finalized - nextBlock + 1n : 0n;
+  if (maxLag !== undefined && lag > maxLag) {
+    throw new Error(`the archive is ${lag} blocks behind finalized block ${finalized}, more than --max-lag ${maxLag}: ` +
+      (cursor === undefined ? "it holds no blocks" : `it ends at block ${cursor}`));
+  }
+  return { ...status, finalizedBlock: finalized.toString(), lag: lag.toString() };
+}
+
 /** The archive behind the chain's finalized block. */
 async function archivedSource(value: unknown, rpcFor: ArchiveClients) {
   const config = parseArchiveConfig(value);
   const archive = await EvidenceArchive.open(config.directory, config);
   const rpc = rpcFor(config.rpcEnv);
-  const served = BigInt(await rpc.getChainId());
-  if (served !== config.chainId) throw new Error(`the RPC serves chain ${served}, not ${config.chainId}`);
-  const { number } = await rpc.getBlock({ blockTag: "finalized" });
+  const number = await finalizedBlock(rpc, config.chainId);
   return new ArchivedEvidenceSource(archive, rpc, number, config.logRange);
 }
 

@@ -2,11 +2,12 @@ import { cp, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Hex, decodeFunctionData, toEventSelector, toHex } from "viem";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   EvidenceArchive, EvidenceSource, InvalidSignedEvidence, authorityGraphHash, crossecuteGuardAbi, encodeAuthorityGraph,
   loadAuthoritySubmission, saveAuthoritySubmission, signedReceiverAbi, sourceAuthorityGuardAbi,
 } from "../src/index.js";
+import { runCli } from "./cli.js";
 import { type Node, type Proxy, Refusal, anvilAvailable, startAnvil, startProxy } from "./node/anvil.js";
 import { type History, replayHistory } from "./node/history.js";
 import { releaseMissing } from "./node/release.js";
@@ -89,33 +90,9 @@ describe.skipIf(problem)("history on a local node", () => {
   }
 
   /** Runs the CLI in this process, as `crossecute <args>` with the proxies' URLs in the environment. */
-  async function crossecute(args: string[], env: Record<string, string | undefined> = {}) {
+  const crossecute = (args: string[], env: Record<string, string | undefined> = {}) =>
     // The proxies exist only once a test's `beforeEach` has run, so a hook that runs earlier names its URLs itself.
-    const vars = { ...env };
-    if (!("SOURCE_RPC_URL" in vars)) vars.SOURCE_RPC_URL = source.url;
-    if (!("RECEIVER_RPC_URL" in vars)) vars.RECEIVER_RPC_URL = destination.url;
-    const before = { argv: process.argv, env: { ...process.env } };
-    const out: string[] = [], err: string[] = [];
-    let status = 0;
-    for (const [key, value] of Object.entries(vars)) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
-    }
-    process.argv = ["node", "crossecute", ...args];
-    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => { status = code ?? 0; }) as never);
-    const log = vi.spyOn(console, "log").mockImplementation((line: string) => { out.push(String(line)); });
-    const error = vi.spyOn(console, "error").mockImplementation((line: string) => { err.push(String(line)); });
-    try {
-      vi.resetModules();
-      await import("../src/cli.js");
-    } finally {
-      exit.mockRestore(); log.mockRestore(); error.mockRestore();
-      process.argv = before.argv;
-      for (const key of Object.keys(vars)) {
-        if (before.env[key] === undefined) delete process.env[key]; else process.env[key] = before.env[key];
-      }
-    }
-    return { status, stdout: out.join("\n"), stderr: err.join("\n") };
-  }
+    runCli(args, { SOURCE_RPC_URL: source?.url, RECEIVER_RPC_URL: destination?.url, ...env });
 
   const finalizedBlock = async () =>
     BigInt((await node.rpc("eth_getBlockByNumber", ["finalized", false]) as { number: string }).number);
@@ -199,6 +176,39 @@ describe.skipIf(problem)("history on a local node", () => {
       source.intercept = undefined;
       expect((await crossecute(["archive", "sync", path])).status).toBe(0);
       expect(await files(join(directory, "resumed"))).toEqual(await files(join(directory, "whole")));
+    });
+
+    it("reports the lag of an interrupted sync, and none once a rerun finishes", async () => {
+      const path = await configFile("lagging", { segmentBlocks: "4", logRange: "4" });
+      source.intercept = ({ method, params }) => {
+        if (method === "eth_getLogs" && BigInt(params[0].toBlock) >= history.blocks.registered) throw new Refusal("provider unavailable");
+      };
+      expect((await crossecute(["archive", "sync", path])).status).toBe(1);
+      const before = await files(join(directory, "lagging"));
+      const finalized = await finalizedBlock();
+      const { archive } = await archived(join(directory, "lagging"));
+
+      const status = await crossecute(["archive", "status", path]);
+      expect(status).toMatchObject({ status: 0, stderr: "" });
+      expect(JSON.parse(status.stdout)).toEqual({
+        chainId: String(history.chainId), guard: history.guard, firstBlock: String(history.guardFromBlock),
+        cursor: String(archive.cursor), segments: archive.segments.length,
+        finalizedBlock: String(finalized), lag: String(finalized - archive.cursor!),
+      });
+      const alert = await crossecute(["archive", "status", path, "--max-lag", "3"]);
+      expect(alert).toMatchObject({ status: 1, stdout: "" });
+      expect(alert.stderr).toContain(`behind finalized block ${finalized}`);
+
+      source.intercept = undefined;
+      expect((await crossecute(["archive", "sync", path])).status).toBe(0);
+      const done = await crossecute(["archive", "status", path, "--max-lag", "0"]);
+      expect(done.status).toBe(0);
+      expect(JSON.parse(done.stdout)).toMatchObject({ cursor: String(finalized), lag: "0" });
+      // `status` reads and checks the archive and never adds to it.
+      expect(Object.keys(await files(join(directory, "lagging"))).length).toBeGreaterThan(Object.keys(before).length);
+      const settled = await files(join(directory, "lagging"));
+      await crossecute(["archive", "status", path]);
+      expect(await files(join(directory, "lagging"))).toEqual(settled);
     });
 
     it("archives only through the finalized block, and the next run takes what has since finalized", async () => {
