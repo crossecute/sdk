@@ -196,6 +196,33 @@ describe("saved authority submissions", () => {
     expect((await loadAuthoritySubmission(directory, keyOf(record))).bytes).toBe(record.bytes);
   });
 
+  it("rejects a malformed key before touching any file, and matches keys by value, not by hex case", async () => {
+    const record = authoritySubmissionRecord(select(), signature);
+    const path = await saveAuthoritySubmission(directory, record);
+    const upper = (hex: Hex) => `0x${hex.slice(2).toUpperCase()}` as Hex;
+    await expect(loadAuthoritySubmission(directory, { ...keyOf(record), updateHead: "../../../etc/passwd" as Hex }))
+      .rejects.toThrow("not a 32-byte hex word");
+    await expect(loadAuthoritySubmission(directory, { ...keyOf(record), guard: "../x" as Address })).rejects.toThrow("not an address");
+    await expect(loadAuthoritySubmission(directory, { ...keyOf(record), chainId: "../x" as unknown as bigint }))
+      .rejects.toThrow("not a decimal string");
+    await expect(loadAuthoritySubmission(directory, { ...keyOf(record), updateHead: upper(record.updateHead) }))
+      .resolves.toMatchObject({ bytes: record.bytes });
+    await expect(saveAuthoritySubmission(directory, { ...record, updateHead: "../x" as Hex })).rejects.toThrow("not a 32-byte hex word");
+    expect(await readdir(join(path, ".."))).toEqual([`${record.updateHead}.json`]);
+  });
+
+  it("saves one file whatever the case of the hex in the record", async () => {
+    const record = authoritySubmissionRecord(select(), signature);
+    const upper = (hex: Hex) => `0x${hex.slice(2).toUpperCase()}` as Hex;
+    const path = await saveAuthoritySubmission(directory, record);
+    const written = await readFile(path, "utf8");
+    await expect(saveAuthoritySubmission(directory, { ...record, updateHead: upper(record.updateHead), bytes: upper(record.bytes) }))
+      .resolves.toBe(path);
+    expect(await readFile(path, "utf8")).toBe(written);
+    const loaded = await loadAuthoritySubmission(directory, keyOf(record));
+    await expect(saveAuthoritySubmission(directory, loaded)).resolves.toBe(path);
+  });
+
   describe("rebuilding the proposal", () => {
     const source = (updateHead = oldHead, overrides: object = {}) => ({
       chainId, guard,
