@@ -4,8 +4,8 @@ services:
     build:
       context: .
       args:
-        SDK_VERSION: "0.7.2"
-    image: crossecute-archive-operator:0.7.2
+        SDK_VERSION: "0.7.3"
+    image: crossecute-archive-operator:0.7.3
     restart: "no"
     read_only: true
     cap_drop: [ALL]
