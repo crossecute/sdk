@@ -191,8 +191,8 @@ abstract contract LzReleaseFixture is Test {
     }
 
     /// @dev `DeploySafeGuard`'s init code, the safe-guard build's guard with `safe-guard.toml`'s five
-    ///      Safe 1.5.0 pins, through Arachnid's factory. Landing at that file's recorded address shows the
-    ///      build and library links are the release's.
+    ///      Safe 1.5.0 pins, through Arachnid's factory at that file's salt. Landing at that file's recorded
+    ///      address shows the build and library links are the release's.
     function _deployGuard() internal returns (address guard) {
         bytes memory pins = abi.encode(
             _guardConfig(".multi_send_call_only.address"),
@@ -203,7 +203,8 @@ abstract contract LzReleaseFixture is Test {
         );
         bytes memory code =
             ProtocolRelease.initCode(ProtocolRelease.artifact(ProtocolRelease.GUARD_OUT, "CrossecuteGuard"));
-        guard = ProtocolRelease.arachnid(bytes.concat(code, pins));
+        bytes32 salt = vm.parseTomlBytes32(vm.readFile(GUARD_CONFIG), ".salt");
+        guard = ProtocolRelease.arachnid(bytes.concat(code, pins), salt);
         assertEq(guard, _guardConfig(".address"), "the release guard lands at safe-guard.toml's address");
     }
 
