@@ -47,7 +47,7 @@
     "test:attest": "scripts/check-forge-attest.sh"
   },
   "dependencies": {
-    "@crossecute/protocol": "0.5.0"
+    "@crossecute/protocol": "0.5.1"
   },
   "peerDependencies": {
     "@openzeppelin/contracts": "5.4.0",

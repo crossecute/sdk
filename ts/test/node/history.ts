@@ -42,7 +42,7 @@ const multiSendAbi = parseAbi(["function multiSend(bytes transactions) payable"]
 const byAddress = (a: Address, b: Address) => (BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0);
 
 /**
- * A node holding a signed-mode history of the release guard (protocol 0.5.0) and Safe 1.5.0: a child Safe `c`
+ * A node holding a signed-mode history of the release guard (protocol 0.5.1) and Safe 1.5.0: a child Safe `c`
  * of three EOA owners and a parent `p` owned by an EOA and `c`. Every step is its own transaction and block.
  * See `replayHistory` for the order.
  */
