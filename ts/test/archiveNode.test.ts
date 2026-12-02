@@ -5,7 +5,7 @@ import { type Hex, decodeFunctionData, toEventSelector, toHex } from "viem";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   EvidenceArchive, EvidenceSource, InvalidSignedEvidence, authorityGraphHash, crossecuteGuardAbi, encodeAuthorityGraph,
-  signedReceiverAbi, sourceAuthorityGuardAbi,
+  loadAuthoritySubmission, saveAuthoritySubmission, signedReceiverAbi, sourceAuthorityGuardAbi,
 } from "../src/index.js";
 import { type Node, type Proxy, Refusal, anvilAvailable, startAnvil, startProxy } from "./node/anvil.js";
 import { type History, replayHistory } from "./node/history.js";
@@ -44,6 +44,26 @@ describe.skipIf(problem)("history on a local node", () => {
     expect((atRegistration.signatures.length - 2) / 2).toBe(130);
     expect((now.signatures.length - 2) / 2).toBe(65);
     expect(now.safeTx.nonce).toBeGreaterThan(atRegistration.safeTx.nonce);
+  });
+
+  it("saves the submissions that the guard then publishes, byte for byte", async () => {
+    const { rpc, guard, guardFromBlock, submissions, safe, child } = history;
+    const published = await rpc.getLogs({
+      address: guard, event: sourceAuthorityGuardAbi.find((e) => e.name === "AuthorityPublished")!,
+      fromBlock: guardFromBlock, toBlock: await rpc.getBlockNumber(), strict: true,
+    });
+    expect(published.map(({ args }) => [args.sourceSafe, args.updateHead, args.submission]))
+      .toEqual(submissions.map(({ safe, updateHead, bytes }) => [safe, updateHead, bytes]));
+    expect(submissions.map(({ safe }) => safe)).toEqual([child, safe]);
+    const saved = await mkdtemp(join(tmpdir(), "crossecute-saved-"));
+    try {
+      for (const record of submissions) {
+        await saveAuthoritySubmission(saved, record);
+        expect(await loadAuthoritySubmission(saved, record)).toMatchObject(record);
+      }
+    } finally {
+      await rm(saved, { recursive: true, force: true });
+    }
   });
 
   let directory: string;

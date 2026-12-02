@@ -4,9 +4,9 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
-  type AuthorityGraph, type ExecutionLeaf, type SafeAuthorityRecord, type SignedSafeTx, AuthoritySource, authorityExecution,
-  authorityGraphHash, dispatchTree, encodeAuthorityGraph, encodeCalls, encodeEvm, encodeExecutionLeaf, executionLeafHash,
-  planAuthorityProposal, publishLeavesCalldata, registerRootCalldata, safeMessageHash, safeTxHashes, signedDispatchTx,
+  type AuthorityGraph, type AuthoritySubmissionRecord, type ExecutionLeaf, type SafeAuthorityRecord, type SignedSafeTx,
+  AuthoritySource, authorityGraphHash, dispatchTree, encodeAuthorityGraph, encodeCalls, encodeEvm, encodeExecutionLeaf, executionLeafHash,
+  planAuthorityProposal, prepareAuthorityExecution, publishLeavesCalldata, registerRootCalldata, safeMessageHash, safeTxHashes, signedDispatchTx,
   sourceAuthorityGuardAbi,
 } from "../../src/index.js";
 import { type Node } from "./anvil.js";
@@ -178,7 +178,10 @@ export async function replayHistory(node: Node): Promise<History> {
     return { nodes };
   }
 
-  /** The guard's authority operations, planned by the SDK against the node's current state and run through `multicall`. */
+  /** What the SDK offered to save for each prepared update, in order. Activations publish no submission. */
+  const submissions: AuthoritySubmissionRecord[] = [];
+
+  /** The guard's authority operations, prepared by the SDK against the node's current state and run through `multicall`. */
   async function authority(
     safe: Address, newGraph: AuthorityGraph,
     action: Parameters<typeof planAuthorityProposal>[1]["action"],
@@ -186,7 +189,11 @@ export async function replayHistory(node: Node): Promise<History> {
     const source = new AuthoritySource(pub, chainId, guard, await pub.getBlockNumber({ cacheTime: 0 }), guardFromBlock);
     const proposal = await planAuthorityProposal(source, { safe, nonce: await nonceOf(safe), newGraph, action });
     const { safeTxHash } = safeTxHashes(proposal.envelope);
-    const call = authorityExecution(proposal, multicall, await sign(safe, safeTxHash));
+    const call = await prepareAuthorityExecution({
+      rpc: pub, proposal, multicall, portableSignatures: await sign(safe, safeTxHash),
+      collectLiveSignatures: async () => { throw new Error("the portable signatures were rejected by the live Safe"); },
+      saveSubmission: async (record) => { submissions.push(record); },
+    });
     return send(call.target, call.data);
   }
 
@@ -294,7 +301,7 @@ export async function replayHistory(node: Node): Promise<History> {
       approved: approved.blockNumber, registered: registered.blockNumber, changed: changed.blockNumber,
       adopted: adopted.blockNumber, reapproved: reapproved.blockNumber,
     },
-    select, publishMore,
+    submissions, select, publishMore,
   };
 }
 
@@ -327,6 +334,8 @@ export type History = {
     now: SignedSafeTx;
   };
   blocks: Record<"activatedChild" | "activatedSafe" | "published" | "approved" | "registered" | "changed" | "adopted" | "reapproved", bigint>;
+  /** The records `prepareAuthorityExecution` offered for the updates at `blocks.changed` and `blocks.adopted`. */
+  submissions: readonly AuthoritySubmissionRecord[];
   select(version: "v0" | "v1"): Promise<unknown>;
   publishMore(): Promise<{ root: Hex; blockNumber: bigint }>;
 };

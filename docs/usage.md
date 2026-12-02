@@ -404,6 +404,65 @@ call. Submit the returned transaction to the configured Multicall3, which stages
 witness and executes the Safe in one transaction. The Safe UI can collect signatures.
 Execution must use the staged call because the witness exists only inside that transaction.
 
+#### Save a submission before sending
+
+`prepareAuthorityExecution` takes an optional `saveSubmission` callback. After the signature checks
+and the atomic simulation succeed, and before it returns the transaction, it calls the callback
+with an `AuthoritySubmissionRecord`: the chain ID, guard, source Safe, update head (the Safe
+transaction hash) and `bytes`, the `AuthoritySubmission` that `stageUpdate` stages and the guard
+publishes in `AuthorityPublished` once the transaction executes. The bytes hold the signed
+transaction, the portable signatures, the nested approvals, the new graph and the child updates,
+which is all a receiver takes, so delivery to a destination needs nothing beyond the saved file
+and does not wait for the source execution.
+The current graph, which only `stageUpdate` consumes, is not part of them, and the live signatures
+are not either. A rejection from the callback rejects the call, so a transaction that
+`prepareAuthorityExecution` returns has had its record saved. If the simulation or a signature
+check fails, nothing is saved. An activation publishes no submission (the guard emits only its
+graph, in `AuthorityActivated`), so the callback is never called for one.
+
+```ts
+import { prepareAuthorityExecution, saveAuthoritySubmission, loadAuthoritySubmission } from "@crossecute/sdk";
+
+const call = await prepareAuthorityExecution({
+  rpc, proposal, multicall, portableSignatures, nestedApprovals, collectLiveSignatures,
+  saveSubmission: (record) => saveAuthoritySubmission("/persistent/authority", record),
+});
+// Later, whether or not the transaction landed:
+const saved = await loadAuthoritySubmission("/persistent/authority", { chainId, guard, updateHead });
+// saved.submitCalldata is the `submitAuthority` transaction data for a receiver, with the signed transaction,
+// saved.evidence.signedSafeTx.signatures and saved.evidence.nestedApprovals inside it. Send it to any
+// receiver whose selected head is saved.previousUpdateHash.
+```
+
+To send the source transaction again, for example after it failed, rebuild the proposal from the saved
+file and prepare it as before. `rebuildAuthorityProposal(source, saved)` reads the Safe's selection and
+current graph from an `AuthoritySource`, and refuses unless the selected head is still the submission's
+`previousUpdateHash`. It returns the `proposal`, `portableSignatures` and `nestedApprovals` that
+`prepareAuthorityExecution` takes. The Safe's nonce and the other state the transaction depends on are
+checked by that call's simulation, and a submission whose nonce another transaction has used cannot be
+sent again.
+
+```ts
+const { proposal, portableSignatures, nestedApprovals } = await rebuildAuthorityProposal(source, saved);
+const call = await prepareAuthorityExecution({
+  rpc, proposal, multicall, portableSignatures, nestedApprovals, collectLiveSignatures,
+});
+```
+
+`saveAuthoritySubmission(directory, record)` writes
+`<directory>/<chainId>/<guard>/submissions/<updateHead>.json` and returns its path. It uses the same
+digest-checked, flushed, never-replaced files as the [archive](#archive-guard-evidence), and the
+directory can be an archive's, which reads only its manifest and segments. Saving the same bytes
+again succeeds. Different bytes for the same Safe transaction, such as another signature set,
+are refused with `conflicting archive file`, and the existing file stays. Choose another directory or remove the
+file deliberately. Both functions check the submission as `AuthoritySource` checks a published one:
+canonical encoding, the signed transaction hashing to the head, a recognized update, and a new graph that
+hashes to the signed authority hash. `loadAuthoritySubmission` also refuses a file that names another
+chain, guard or head, or whose text differs from its digest. The digest detects damage and does not show that
+the signatures are valid. The file holds signatures that destinations accept without expiry, so store it as carefully as the
+signatures themselves; it is written with the process's default file mode. No `crossecute` command saves a submission. `archive sync` recovers
+only transactions that executed, and a saved file is the copy to keep when one fails or never lands.
+
 A parent Safe keeps each child at the position the parent selected. `staleAuthorityChildren`
 reports newer positions without modifying the parent's snapshot. Use a `select` proposal
 to advance the parent to the chosen child positions before dispatching under the new

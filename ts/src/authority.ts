@@ -6,7 +6,7 @@ import {
 import { type Call, encodeEvm } from "./encoding.js";
 import { safeSignatureEntries } from "./quorum.js";
 import { isContractRevert } from "./rpc.js";
-import { type SafeTxEnvelope, multiSendCalldata, safeTxHashes } from "./safeTx.js";
+import { type SafeTx, type SafeTxEnvelope, multiSendCalldata, safeTxHashes } from "./safeTx.js";
 import {
   type AuthorityGraph, type NestedSafeApproval, authorityGraphHash, authorityRecordHash, decodeAuthorityGraph,
   requireAuthorityGraph, safeMessageHash, signedDispatchTx, signedSafeTxHash,
@@ -48,6 +48,45 @@ function checkedGraph(graph: { nodes: readonly { record: { owners: readonly { ki
     throw new Error("unknown authority owner kind");
   }
   return graph as AuthorityGraph;
+}
+
+/**
+ * The submission `stageUpdate` stages and the guard publishes, with the key it is published under. Activation
+ * publishes only its graph, in `AuthorityActivated`, so it has no submission.
+ */
+export type AuthoritySubmissionRecord = { chainId: bigint; guard: Address; safe: Address; updateHead: Hex; bytes: Hex };
+
+/** The bytes `AuthorityPublished` carries once the proposal executes with these signatures and approvals. */
+export function authoritySubmissionRecord(
+  proposal: AuthorityProposal, portableSignatures: Hex, nestedApprovals: readonly NestedSafeApproval[] = [],
+): AuthoritySubmissionRecord {
+  const { envelope, guard, newGraph, childUpdates } = proposal;
+  if (isActivation(proposal)) throw new Error("an activation publishes no authority submission");
+  const evidence = { signedSafeTx: { safeTx: envelope.tx, signatures: portableSignatures }, nestedApprovals };
+  const bytes = encodeAbiParameters(submissionTypes, [evidence, newGraph, childUpdates]).toLowerCase() as Hex;
+  return { chainId: envelope.chainId, guard, safe: envelope.safe, updateHead: safeTxHashes(envelope).safeTxHash, bytes };
+}
+
+function isActivation({ envelope: { tx }, guard }: AuthorityProposal): boolean {
+  return tx.operation === 0 && isAddressEqual(tx.to, guard) &&
+    decodeFunctionData({ abi: sourceAuthorityGuardAbi, data: tx.data }).functionName === "activate";
+}
+
+/**
+ * Decodes `bytes` and checks what the guard checks before it publishes: the signed transaction hashes to
+ * `updateHead`, names a recognized update, and that update's authority hash is the new graph's.
+ */
+export function checkedAuthoritySubmission({ chainId, guard, safe, updateHead, bytes }: AuthoritySubmissionRecord) {
+  const submission = decodeAuthoritySubmission(bytes);
+  if (signedSafeTxHash(chainId, safe, submission.evidence.signedSafeTx.safeTx) !== updateHead) {
+    throw new Error(`authority submission has the wrong Safe transaction hash for ${updateHead}`);
+  }
+  requireAuthorityGraph(submission.newGraph, safe);
+  const update = authorityUpdate(submission, guard);
+  if (authorityGraphHash(chainId, submission.newGraph) !== update.newAuthorityHash) {
+    throw new Error(`authority submission graph differs from the signed authority hash for ${updateHead}`);
+  }
+  return { ...submission, previousUpdateHash: update.previousUpdateHash };
 }
 
 /** Source data for the Safe proposal and its atomic outer execution. */
@@ -137,9 +176,12 @@ export function authorityExecution(
 /**
  * Reuses portable signatures when the live Safe accepts them. The callback can reuse the
  * operation's existing signing workflow and is called only after a live signature revert.
+ * `saveSubmission` receives the submission the guard will publish once the simulation succeeds, and a
+ * rejection fails the call, so a returned transaction always has its record saved. An activation publishes
+ * no submission, so it is never called for one.
  */
 export async function prepareAuthorityExecution({
-  rpc, proposal, multicall, portableSignatures, nestedApprovals, collectLiveSignatures,
+  rpc, proposal, multicall, portableSignatures, nestedApprovals, collectLiveSignatures, saveSubmission,
 }: {
   rpc: Pick<PublicClient, "readContract" | "call">;
   proposal: AuthorityProposal;
@@ -147,6 +189,7 @@ export async function prepareAuthorityExecution({
   portableSignatures: Hex;
   nestedApprovals?: readonly NestedSafeApproval[];
   collectLiveSignatures: (envelope: SafeTxEnvelope) => Promise<Hex>;
+  saveSubmission?: (record: AuthoritySubmissionRecord) => Promise<unknown>;
 }): Promise<Call> {
   const { envelope } = proposal;
   const { safeTxHash } = safeTxHashes(envelope);
@@ -169,6 +212,9 @@ export async function prepareAuthorityExecution({
   if (results.length !== 2 || results.some(({ success }) => !success) ||
       !decodeFunctionResult({ abi: safeAbi, functionName: "execTransaction", data: results[1].returnData })) {
     throw new Error("atomic authority simulation failed");
+  }
+  if (saveSubmission && !isActivation(proposal)) {
+    await saveSubmission(authoritySubmissionRecord(proposal, portableSignatures, nestedApprovals));
   }
   return execution;
 }
@@ -277,17 +323,9 @@ export class AuthoritySource {
     }));
     const { submission: bytes } = log.args;
     if (keccak256(bytes) !== hash) throw new Error(`authority publication hash mismatch for ${updateHead}`);
-    const submission = decodeAuthoritySubmission(bytes);
-    const actualHead = signedSafeTxHash(this.chainId, sourceSafe, submission.evidence.signedSafeTx.safeTx);
-    if (actualHead !== updateHead) throw new Error(`authority submission has the wrong Safe transaction hash for ${updateHead}`);
-    requireAuthorityGraph(submission.newGraph, sourceSafe);
-    const update = authorityUpdate(submission, this.guard);
-    // The guard checks this before it publishes, so it holds for anything the chain published.
-    if (authorityGraphHash(this.chainId, submission.newGraph) !== update.newAuthorityHash) {
-      throw new Error(`authority submission graph differs from the signed authority hash for ${updateHead}`);
-    }
+    const { previousUpdateHash, ...submission } = checkedAuthoritySubmission({ chainId: this.chainId, guard: this.guard, safe: sourceSafe, updateHead, bytes });
     return {
-      ...submission, bytes, updateHead, previousUpdateHash: update.previousUpdateHash,
+      ...submission, bytes, updateHead, previousUpdateHash,
       blockNumber: log.blockNumber, logIndex: log.logIndex,
     };
   }
@@ -360,6 +398,39 @@ export async function planAuthorityProposal(
   return buildAuthorityProposal({ ...input, selection, currentGraph, childUpdates, chainId: source.chainId, guard: source.guard });
 }
 
+/**
+ * What a saved submission needs to prepare its execution again: the proposal it came from, with the current
+ * graph read from `source`, and the signatures and nested approvals to pass to `prepareAuthorityExecution`.
+ * The Safe's selected head must still be the submission's predecessor.
+ */
+export async function rebuildAuthorityProposal(
+  source: Pick<AuthoritySource, "chainId" | "guard" | "selection" | "witness">, record: AuthoritySubmissionRecord,
+) {
+  if (source.chainId !== record.chainId || !isAddressEqual(source.guard, record.guard)) {
+    throw new Error("the saved submission belongs to another chain or guard");
+  }
+  const { evidence, newGraph, childUpdates, previousUpdateHash } = checkedAuthoritySubmission(record);
+  const selection = await source.selection(record.safe);
+  if (selection.updateHead !== previousUpdateHash) {
+    throw new Error(`${record.safe} now selects ${selection.updateHead}, not ${previousUpdateHash}: the saved submission is no longer its next update`);
+  }
+  const proposal: AuthorityProposal = {
+    envelope: { chainId: record.chainId, safe: record.safe, tx: narrowedSafeTx(evidence.signedSafeTx.safeTx) },
+    guard: record.guard, currentGraph: await source.witness(record.safe, selection), newGraph, childUpdates,
+  };
+  const nestedApprovals: NestedSafeApproval[] = evidence.nestedApprovals.map((entry) => ({
+    ...entry, approval: { ...entry.approval, safeTx: narrowedSafeTx(entry.approval.safeTx) },
+  }));
+  return { proposal, portableSignatures: evidence.signedSafeTx.signatures, nestedApprovals };
+}
+
+/** An ABI-decoded Safe transaction with its `operation` narrowed to CALL or DELEGATECALL. */
+function narrowedSafeTx(tx: Omit<SafeTx, "operation"> & { operation: number }): SafeTx {
+  const { operation } = tx;
+  if (operation !== 0 && operation !== 1) throw new Error("invalid operation in signed Safe transaction");
+  return { ...tx, operation };
+}
+
 /** Proves retained positions and the nested positions used by each published child vote. */
 export async function planChildUpdates(
   source: AuthoritySource, currentGraph: AuthorityGraph, newGraph: AuthorityGraph,
@@ -427,7 +498,7 @@ export async function planChildUpdates(
   return result;
 }
 
-export function submitAuthorityCalldata(update: PublishedAuthority): Hex {
+export function submitAuthorityCalldata(update: Pick<PublishedAuthority, "bytes">): Hex {
   const submit = signedReceiverAbi.find((entry) => entry.name === "submitAuthority")!;
   return concatHex([toFunctionSelector(submit), update.bytes]);
 }
