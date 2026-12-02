@@ -24,7 +24,7 @@ carry an API key belong in a file only you can read.
 {
   "directory": "/var/lib/crossecute-archive",
   "chainId": "1",
-  "guard": "0x387a1551f6a7fB45E2f23Ed17C398f877Ad3Fb9a",
+  "guard": "0x7777Cb36bA09E5BC965110B8Ed7eFAbd5BA7D777",
   "guardFromBlock": "REPLACE_WITH_THE_GUARD_FIRST_LOG_BLOCK_OR_EARLIER",
   "rpcEnv": "RPC_URL_1"
 }

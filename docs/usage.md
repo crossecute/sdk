@@ -16,10 +16,10 @@ The sample pair comes from the [Foundry Safe transaction test](../test/SafeTx.t.
 ## Install
 
 ```bash
-pnpm add @crossecute/sdk @crossecute/protocol@0.5.0 viem @openzeppelin/contracts@5.4.0 @openzeppelin/contracts-upgradeable@5.4.0
+pnpm add @crossecute/sdk @crossecute/protocol@0.5.1 viem @openzeppelin/contracts@5.4.0 @openzeppelin/contracts-upgradeable@5.4.0
 ```
 
-With npm, use `npm install` with the same packages. The SDK is built against `@crossecute/protocol` 0.5.0, so install
+With npm, use `npm install` with the same packages. The SDK is built against `@crossecute/protocol` 0.5.1, so install
 that version and let both packages resolve one copy.
 
 Add these Foundry remappings to your project:
@@ -342,13 +342,13 @@ RPCs from the repository variables `PROVIDER_FORK_ETH_RPC_URL`, `PROVIDER_FORK_B
 
 ## Safe-signed dispatch
 
-The signed API targets `@crossecute/protocol` 0.5.0. It includes `SafeTxEvidence { signedSafeTx,
+The signed API targets `@crossecute/protocol` 0.5.1. It includes `SafeTxEvidence { signedSafeTx,
 nestedApprovals }`, `SignedSafeTx`, `NestedSafeApproval`, `AuthorityGraph`, execution leaves and
 `SignedBootstrap`. The SDK's signed transmitter and receiver ABIs combine the protocol interfaces
 with the inherited functions and events used by the SDK and the library errors needed to decode
 reverts. The conduit transceiver, Crossecute guard, source authority guard and `SafeBatchExecutor`
 ABIs come from the protocol package. The release address of `CrossecuteGuard` is
-`0x387a1551f6a7fB45E2f23Ed17C398f877Ad3Fb9a`. Resolve deployed conduit addresses through the
+`0x7777Cb36bA09E5BC965110B8Ed7eFAbd5BA7D777`. Resolve deployed conduit addresses through the
 configured transceiver or factory.
 
 `OrderedMerkle` defines the guard's publication tree and the OFT destination tree. Leaves
@@ -684,7 +684,7 @@ crossecute archive sync archive.json
 {
   "directory": "/persistent/authority",
   "chainId": "1",
-  "guard": "0x387a1551f6a7fB45E2f23Ed17C398f877Ad3Fb9a",
+  "guard": "0x7777Cb36bA09E5BC965110B8Ed7eFAbd5BA7D777",
   "guardFromBlock": "21000000",
   "rpcEnv": "MAINNET_RPC_URL"
 }
@@ -750,7 +750,7 @@ checks every file as `verify` does, so a missing segment or a damaged file fails
 ```json
 {
   "chainId": "1",
-  "guard": "0x387a1551f6a7fB45E2f23Ed17C398f877Ad3Fb9a",
+  "guard": "0x7777Cb36bA09E5BC965110B8Ed7eFAbd5BA7D777",
   "firstBlock": "21000000",
   "cursor": "21010000",
   "segments": 1,
@@ -1186,7 +1186,7 @@ from the service you wrote to, since the other can briefly return 404.
 The `layerzero-oft` binding sends every message through an OFT its own team operates, from the
 conduit itself, and a factory with no owner creates the conduit at home and its receiver on each
 destination. Its rules are protocol's
-[`docs/providers/layerzero-oft-spec.md`](https://github.com/crossecute/protocol/blob/f96ac0fca58aaf75e868abdcf8e9ebbf7f9ad43e/docs/providers/layerzero-oft-spec.md)
+[`docs/providers/layerzero-oft-spec.md`](https://github.com/crossecute/protocol/blob/536a30d6aab1369bb8f5ac39f85fde49234c1992/docs/providers/layerzero-oft-spec.md)
 (L1 to L5 and the OFT prerequisites O1 to O7). Use the signed SDK builders `sendMessageCalldataSigned`, `registerRootCalldata`, `relayLeafCalldata`, `submitLeafCalldata`,
 `submitMessageCalldata`, `bootstrapCalldataSigned`, the Merkle package and the delivery bundle. The OFT
 transmitter implements the same signed bootstrap hooks as every signed transmitter, and the factory's
