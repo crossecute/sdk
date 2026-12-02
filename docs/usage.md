@@ -714,6 +714,11 @@ chain or guard. The digests detect damage. They do not show that the contents ar
 emitted, and a missing newest segment looks like an earlier cursor. Disk use grows with the
 guard's logs, including leaves anyone publishes. To restore, copy the directory.
 
+[`examples/archive-operator`](../examples/archive-operator) is a template to copy for running this on a
+machine you control: a runner that does `sync` then `verify` for each chain's config, a systemd service and
+timer, a Docker image and compose file, and a runbook for what to alert on, keeping a second copy,
+restoring and each failure above. It has no database, HTTP API or hosted service.
+
 #### Verify an archive
 
 ```bash

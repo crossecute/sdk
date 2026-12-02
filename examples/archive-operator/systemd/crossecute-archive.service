@@ -1,0 +1,23 @@
+[Unit]
+Description=Sync and verify the crossecute evidence archive
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# RPC URLs, one KEY=value line per config's rpcEnv. Created by the operator, not shipped.
+EnvironmentFile=/etc/crossecute/archive.env
+ExecStart=/usr/local/bin/crossecute-archive-run /etc/crossecute/archive
+
+DynamicUser=yes
+StateDirectory=crossecute-archive
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+LockPersonality=yes
