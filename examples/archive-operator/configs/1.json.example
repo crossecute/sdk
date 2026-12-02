@@ -1,0 +1,7 @@
+{
+  "directory": "/var/lib/crossecute-archive",
+  "chainId": "1",
+  "guard": "0x387a1551f6a7fB45E2f23Ed17C398f877Ad3Fb9a",
+  "guardFromBlock": "REPLACE_WITH_THE_GUARD_FIRST_LOG_BLOCK_OR_EARLIER",
+  "rpcEnv": "RPC_URL_1"
+}

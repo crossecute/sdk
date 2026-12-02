@@ -133,3 +133,36 @@ jobs:
       - run: pnpm exec vitest run ts/test/archiveNode.test.ts
         env:
           CROSSECUTE_REQUIRE_NODE: "1"
+
+  # Checks the files of examples/archive-operator, which install the published SDK named in their pin and so run
+  # nothing from this tree. The runner's own behavior is covered by ts/test/archiveOperator.test.ts.
+  operator-template:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/archive-operator
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - run: shellcheck run.sh
+
+      # The units name files the install steps of the README create.
+      - name: Verify the systemd units
+        run: |
+          sudo install -m 0755 run.sh /usr/local/bin/crossecute-archive-run
+          sudo install -D /dev/null /etc/crossecute/archive.env
+          systemd-analyze verify systemd/crossecute-archive.service systemd/crossecute-archive.timer
+
+      - name: Check the compose file
+        run: |
+          echo RPC_URL_1=http://rpc.invalid > .env
+          docker compose config | grep -F 'RPC_URL_1: http://rpc.invalid'
+
+      - run: docker compose build
+
+      - name: Run the image
+        run: |
+          test "$(docker compose run --rm --entrypoint id archive -u)" != 0
+          # The shipped placeholder is not a block number, so a pass over it must fail.
+          cp configs/1.json.example configs/1.json
+          if docker compose run --rm archive; then echo "a pass over the placeholder config succeeded"; exit 1; fi

@@ -39,6 +39,13 @@ export type SyncOptions = {
   log?: (line: string) => void;
 };
 
+/** The chain's finalized block, after checking that the RPC serves `chainId`. */
+export async function finalizedBlock(rpc: Pick<SyncClient, "getChainId" | "getBlock">, chainId: bigint): Promise<bigint> {
+  const served = BigInt(await rpc.getChainId());
+  if (served !== chainId) throw new Error(`the RPC serves chain ${served}, not ${chainId}`);
+  return (await rpc.getBlock({ blockTag: "finalized" })).number;
+}
+
 /** Fetches ranges of any size, shrinking requests the RPC refuses. */
 function guardLogs(rpc: SyncClient, guard: Address, logRange: bigint) {
   let range = logRange, successes = 0;
@@ -118,9 +125,7 @@ export async function syncEvidenceArchive({
   rpc, directory, chainId, guard, fromBlock, segmentBlocks = 10_000n, logRange = 10_000n, log = () => {},
 }: SyncOptions): Promise<SyncResult> {
   if (fromBlock < 0n || segmentBlocks <= 0n || logRange <= 0n) throw new Error("invalid archive block bounds");
-  const served = BigInt(await rpc.getChainId());
-  if (served !== chainId) throw new Error(`the RPC serves chain ${served}, not ${chainId}`);
-  const { number: finalized } = await rpc.getBlock({ blockTag: "finalized" });
+  const finalized = await finalizedBlock(rpc, chainId);
   const code = await rpc.getCode({ address: guard, blockNumber: finalized });
   if (!code || code === "0x") throw new Error(`no contract at guard ${guard} at finalized block ${finalized}`);
   const archive = await EvidenceArchive.create(directory, { chainId, guard, fromBlock });

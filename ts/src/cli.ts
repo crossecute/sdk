@@ -8,12 +8,12 @@ import { createInterface } from "node:readline/promises";
 import { promisify } from "node:util";
 import { createPublicClient, formatEther, http } from "viem";
 import {
-  catchUpFromConfig, leafFromConfig, parseArchiveConfig, syncFromConfig, verifyFromConfig, witnessFromConfig,
+  catchUpFromConfig, leafFromConfig, parseArchiveConfig, statusFromConfig, syncFromConfig, verifyFromConfig, witnessFromConfig,
 } from "./archiveConfig.js";
 import { parseDeliveryBundle, serializeDeliveryBundle } from "./bundle.js";
 import { parseProducerPin } from "./forgeAttest.js";
 import { attestPinned } from "./forgeAttestRunner.js";
-import { address, bytesHex, word } from "./json.js";
+import { address, bytesHex, uint, word } from "./json.js";
 import { requirePlan, parsePlan } from "./plan.js";
 import { SafeQueue, type SafeQueueSigner } from "./safeQueue.js";
 import { requireSafeTx, parseSafeTxTypedData, safeTxHashes, serializeSafeTxFields } from "./safeTx.js";
@@ -25,6 +25,7 @@ const usage = `usage: crossecute check <plan.json> [safe-tx.json [--safe-tx-hash
        crossecute signed-export <unsigned-bundle.json> <owner> [<owner> ...]
        crossecute scaffold <signed-send|register-root|signed-bootstrap|authority-relay> <config.json> <new-directory>
        crossecute archive <sync|verify> <config.json>
+       crossecute archive status <config.json> [--max-lag <blocks>]
        crossecute archive witness <config.json> <safe> [--offline]
        crossecute archive catch-up <config.json> <safe> <from-head> [<to-head>] [--offline]
        crossecute archive leaf <config.json> <transmitter> <root> <leaf-hash> <receiver-rpc-env> <receiver> [--offline]
@@ -41,7 +42,10 @@ also writes <new-directory>/unsigned-bundle.json for signed-propose. Run it from
 
 archive sync copies the guard's finalized history, from the config's cursor onward, into the config's
 directory. Run it again to continue. verify checks that the archive can recover every Safe's updates and
-every registered root's leaves, and against the chain when the config's RPC variable is set. witness,
+every registered root's leaves, and against the chain when the config's RPC variable is set. status prints
+the archive's cursor, first block and segment count as JSON, and, when the RPC variable is set, the finalized
+block and the lag in blocks behind it; with --max-lag it exits 1 when the lag is larger, and an archive
+that holds no blocks lags by every finalized block since its first. status writes nothing. witness,
 catch-up and leaf print JSON recovered from the archive and checked against the source chain; they send
 nothing. With --offline they read the archive alone, without the source chain, and say so in their output:
 the result is not checked for currency, and leaf then reads only the receiver and returns only the direct
@@ -143,6 +147,9 @@ async function scaffold(kind: string, configPath: string, directory: string): Pr
   await scaffoldFromConfig(kind, readConfig(configPath), directory, rpcFor);
 }
 
+/** The client factory when the config's RPC variable is set, so a command can check the chain only if it can reach it. */
+const rpcWhenSet = (config: unknown) => process.env[parseArchiveConfig(config).rpcEnv] ? rpcFor : undefined;
+
 async function archive(action: string, [configPath, ...given]: string[]): Promise<void> {
   const config = readConfig(configPath);
   const offline = given.includes("--offline");
@@ -155,8 +162,13 @@ async function archive(action: string, [configPath, ...given]: string[]): Promis
   if (action === "sync" && !args.length) {
     await syncFromConfig(config, rpcFor);
   } else if (action === "verify" && !args.length) {
-    const { rpcEnv } = parseArchiveConfig(config);
-    await verifyFromConfig(config, process.env[rpcEnv] ? rpcFor : undefined);
+    await verifyFromConfig(config, rpcWhenSet(config));
+  } else if (action === "status" && (!args.length || (args.length === 2 && args[0] === "--max-lag"))) {
+    const maxLag = args.length ? uint(args[1], "--max-lag") : undefined;
+    const rpc = rpcWhenSet(config);
+    const status = await statusFromConfig(config, rpc, { maxLag });
+    if (!rpc) console.error(`lag not checked: set ${parseArchiveConfig(config).rpcEnv} to check it`);
+    print(status);
   } else if (action === "witness" && args.length === 1) {
     print(await witnessFromConfig(config, args[0], rpcFor, { offline }));
   } else if (action === "catch-up" && (args.length === 2 || args.length === 3)) {

@@ -1,0 +1,21 @@
+# One pass per `docker compose run --rm archive`; start it from a scheduler (see README.md).
+services:
+  archive:
+    build:
+      context: .
+      args:
+        SDK_VERSION: "0.7.1"
+    image: crossecute-archive-operator:0.7.1
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Names only: Compose takes the values from the host environment or a .env file beside this one.
+    environment:
+      - RPC_URL_1
+    volumes:
+      - archive:/var/lib/crossecute-archive
+      - ./configs:/etc/crossecute/archive:ro
+
+volumes:
+  archive:
