@@ -40,7 +40,7 @@ contract LzOftTest is Test {
 
     address constant OWNER = 0x00000000000000000000000000000000DeaDBeef;
     // LzOftDeploy.predictFactory for the protocol release's authority pins and fixture treasury 0x7ea5.
-    address constant FACTORY = 0xd37057D03BBdb31Be131F5a55AB467A1D3AC969f;
+    address constant FACTORY = 0x8428ea01c3AC84814cd0804E499ae2EE0cAd7d4D;
     address constant HOME_OFT = 0x00000000000000000000000000000000000F7001;
     bytes32 constant SALT = keccak256("oft-salt");
     uint256 constant HOME_CHAIN_ID = 252;

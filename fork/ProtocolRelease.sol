@@ -25,7 +25,7 @@ contract ReleaseArtifacts {
             for (uint256 i; i < files.length; ++i) {
                 string[] memory libs = VM.parseJsonKeys(json, string.concat(refs, "['", files[i], "']"));
                 for (uint256 j; j < libs.length; ++j) {
-                    address lib = this.arachnid(this.initCode(libraryArtifact(out, files[i], libs[j])));
+                    address lib = this.arachnid(this.initCode(libraryArtifact(out, files[i], libs[j])), bytes32(0));
                     code = VM.replace(code, _placeholder(files[i], libs[j]), _hex(lib));
                 }
             }
@@ -41,11 +41,11 @@ contract ReleaseArtifacts {
         require(at != address(0), string.concat("deploy failed: ", path));
     }
 
-    /// @notice `code` through Arachnid's factory at salt zero, unless already there.
-    function arachnid(bytes memory code) external returns (address at) {
-        at = address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), ARACHNID, bytes32(0), keccak256(code))))));
+    /// @notice `code` through Arachnid's factory at `salt`, unless already there.
+    function arachnid(bytes memory code, bytes32 salt) external returns (address at) {
+        at = address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), ARACHNID, salt, keccak256(code))))));
         if (at.code.length != 0) return at;
-        (bool ok,) = ARACHNID.call(abi.encodePacked(bytes32(0), code));
+        (bool ok,) = ARACHNID.call(abi.encodePacked(salt, code));
         if (!ok || at.code.length == 0) revert ArachnidDeployFailed(at);
     }
 
@@ -132,7 +132,11 @@ library ProtocolRelease {
     }
 
     function arachnid(bytes memory code) internal returns (address) {
-        return _artifacts().arachnid(code);
+        return arachnid(code, bytes32(0));
+    }
+
+    function arachnid(bytes memory code, bytes32 salt) internal returns (address) {
+        return _artifacts().arachnid(code, salt);
     }
 
     function _artifacts() private returns (ReleaseArtifacts) {

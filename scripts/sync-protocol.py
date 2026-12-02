@@ -9,8 +9,8 @@ generated ABI header and `PROTOCOL_VERSION` repeat it, and ts/test/protocolRelea
 """
 import json, pathlib, re, shutil, subprocess, sys
 
-VERSION = '0.5.0'
-REVISION = 'f96ac0fca58aaf75e868abdcf8e9ebbf7f9ad43e'  # the npm-v0.5.0 tag
+VERSION = '0.5.1'
+REVISION = '536a30d6aab1369bb8f5ac39f85fde49234c1992'  # the npm-v0.5.1 tag
 root = pathlib.Path(__file__).resolve().parents[1]
 
 # (exported name, Forge profile directory, artifact file, contract)
