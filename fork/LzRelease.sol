@@ -135,7 +135,7 @@ abstract contract LzReleaseFixture is Test {
     function _deployLzStack(LaunchChain local) internal returns (LzStack memory s) {
         require(block.chainid == LaunchChains.chainId(local), "select the chain's fork first");
         s.endpoint = LZ_ENDPOINT;
-        if (local != LaunchChain.Fraxtal) s.guard = _deployGuard();
+        if (_deploysGuard(local)) s.guard = _deployGuard();
         s.registry = ProtocolRelease.deploy(
             ProtocolRelease.artifact(ProtocolRelease.EVM_OUT, "ChainRegistry"), abi.encode(TIMELOCK, _seed())
         );
@@ -188,6 +188,12 @@ abstract contract LzReleaseFixture is Test {
             s.transceiver,
             "the registry places the transceiver"
         );
+    }
+
+    /// @notice Whether `_deployLzStack` deploys the guard on `local`, which decides whether its receiver
+    ///         implementation can verify signed mode.
+    function _deploysGuard(LaunchChain local) internal view virtual returns (bool) {
+        return local != LaunchChain.Fraxtal;
     }
 
     /// @dev `DeploySafeGuard`'s init code, the safe-guard build's guard with `safe-guard.toml`'s five
