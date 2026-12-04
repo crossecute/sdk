@@ -14,7 +14,7 @@ network and which source chains it covers are not decided by this template.
 | `Dockerfile`, `compose.yaml` | Runs the pass in a container as a non-root user, archive on a volume. |
 | `archive.env.example` | The RPC variables to set. Holds no values. |
 
-The pinned SDK version is `0.7.2` in `Dockerfile` and `compose.yaml`, and in the install command below. RPC
+The pinned SDK version is `0.7.3` in `Dockerfile` and `compose.yaml`, and in the install command below. RPC
 URLs reach the process only through environment variables, so no file here holds a secret, and RPC URLs that
 carry an API key belong in a file only you can read.
 
@@ -74,7 +74,7 @@ directory per chain.
 ### systemd
 
 ```bash
-sudo npm install --global @crossecute/sdk@0.7.2        # Node 22.12 or later
+sudo npm install --global @crossecute/sdk@0.7.3        # Node 22.12 or later
 sudo install -m 0755 run.sh /usr/local/bin/crossecute-archive-run
 sudo install -d /etc/crossecute/archive
 sudo cp configs/1.json.example /etc/crossecute/archive/1.json   # then edit it
