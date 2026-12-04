@@ -3,7 +3,8 @@ import { buildDeliveryBundle, serializeDeliveryBundle } from "./bundle.js";
 import { commitPattern } from "./forgeAttest.js";
 import { safeTxHashes } from "./safeTx.js";
 import { SIGNED_SAFE_VERSION, type ScaffoldProposal } from "./scaffoldDerive.js";
-import { type ScaffoldKind, rpcEnvName, scaffoldScripts, serializeScaffoldInput } from "./scaffoldInput.js";
+import { rpcEnvName } from "./json.js";
+import { type ScaffoldKind, scaffoldScripts, serializeScaffoldInput } from "./scaffoldInput.js";
 
 /** The environment variable a proposal script reads its input path from (`ProposalScript.INPUT_ENV`). */
 export const SCAFFOLD_INPUT_ENV = "CROSSECUTE_INPUT";

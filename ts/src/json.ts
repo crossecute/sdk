@@ -43,6 +43,11 @@ export function text(v: unknown, at: string): string {
   return v;
 }
 
+export function rpcEnvName(value: string, at = "RPC environment variable"): string {
+  if (!/^[A-Z_][A-Z0-9_]*$/.test(value)) throw new Error(`${at}: invalid environment variable name ${JSON.stringify(value)}`);
+  return value;
+}
+
 /** An array, with each element read by `item` at `${at}[i]` when given. */
 export function array(v: unknown, at: string): unknown[];
 export function array<T>(v: unknown, at: string, item: (v: unknown, at: string) => T): T[];

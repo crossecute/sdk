@@ -1,6 +1,6 @@
 import { type Address, type Hex, getAddress } from "viem";
 import { type Call } from "./encoding.js";
-import { address, array, bytesHex, callList, object, text, uint, word } from "./json.js";
+import { address, array, bytesHex, callList, object, rpcEnvName, text, uint, word } from "./json.js";
 import { type MerklePackage, merklePackageFromJsonObject, merklePackageToJsonObject, requireMerklePackage } from "./merkle.js";
 import { type AuthorityGraph } from "./signed.js";
 
@@ -35,10 +35,7 @@ export type AuthorityRelayInputEntry = {
 export type AuthorityRelayInput = Header & { kind: "authority-relay"; multicall?: Address; relays: readonly AuthorityRelayInputEntry[] };
 export type ScaffoldInput = SignedSendInput | RegisterRootInput | SignedBootstrapInput | AuthorityRelayInput;
 
-export function rpcEnvName(value: string, at = "RPC environment variable"): string {
-  if (!/^[A-Z_][A-Z0-9_]*$/.test(value)) throw new Error(`${at}: invalid environment variable name ${JSON.stringify(value)}`);
-  return value;
-}
+export { rpcEnvName } from "./json.js";
 
 /* =============================== input JSON =============================== */
 
