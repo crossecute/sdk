@@ -5,7 +5,7 @@ import { type SyncClient, finalizedBlock, syncEvidenceArchive } from "./archiveS
 import { receiverAuthoritySelection, submitAuthorityBatchCalldata } from "./authorityRelay.js";
 import { encodeEvm } from "./encoding.js";
 import { address, object, text, uint, word } from "./json.js";
-import { rpcEnvName } from "./scaffold.js";
+import { rpcEnvName } from "./scaffoldInput.js";
 import { type AuthorityGraph, encodeAuthorityGraph, relayLeafCalldata, submitLeafCalldata } from "./signed.js";
 import { signedReceiverAbi } from "./signedAbi.js";
 
