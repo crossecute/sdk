@@ -38,8 +38,8 @@ scripts never need `ffi`.
 
 The [example script](../script/Example.s.sol) simulates transferring ownership of one
 contract on each of two destination chains, then prepares a single transaction for the home
-Safe. The RPC names use Ethereum, Optimism, and Base as examples. Use the networks and
-contract addresses of your own test deployment.
+Safe. Its home is Ethereum and its destinations are Base and Arbitrum. Use the contract
+addresses of your own test deployment.
 
 ### 1. Set up the project
 
@@ -64,12 +64,12 @@ Replace each placeholder before running the example:
 
 ```bash
 export MAINNET_RPC_URL='<Ethereum RPC URL>'
-export OPTIMISM_RPC_URL='<Optimism RPC URL>'
 export BASE_RPC_URL='<Base RPC URL>'
+export ARBITRUM_RPC_URL='<Arbitrum RPC URL>'
 export CROSSECUTE_REGISTRY='<home-chain registry address>'
 export CROSSECUTE_TRANSMITTER='<home-chain transmitter address>'
-export OPTIMISM_TARGET='<Ownable contract address on Optimism>'
 export BASE_TARGET='<Ownable contract address on Base>'
+export ARBITRUM_TARGET='<Ownable contract address on Arbitrum>'
 export NEW_OWNER='<new owner address on both destinations>'
 export SAFE_NONCE='<decimal Safe nonce>'
 ```
@@ -104,9 +104,9 @@ to simulate. You can also write a Safe Transaction Builder file with `_writeSafe
 
 ```solidity
 _useHome(registry, transmitter);                            // the --fork-url chain; verifies the conduit
-uint256 optimism = _useDestination(vm.envString("OPTIMISM_RPC_URL"));
+uint256 base = _useDestination(vm.envString("BASE_RPC_URL"));
 
-_add(optimism, calls, new bytes[](0));                      // simulated as the receiver there
+_add(base, calls, new bytes[](0));                          // simulated as the receiver there
 Plan memory plan = _plan();                                 // the owner's calls, run once as a check
 
 _writePlan(plan, "out/example-plan.json");
@@ -200,8 +200,8 @@ unclaimed  = ["out/example-plan.json"]
 [run.env]
 CROSSECUTE_REGISTRY    = "0x<registry>"
 CROSSECUTE_TRANSMITTER = "0x<transmitter>"
-OPTIMISM_TARGET        = "0x<target on Optimism>"
 BASE_TARGET            = "0x<target on Base>"
+ARBITRUM_TARGET        = "0x<target on Arbitrum>"
 NEW_OWNER              = "0x<new owner>"
 SAFE_NONCE             = "<nonce>"
 
@@ -218,7 +218,7 @@ expected_output_sha256 = "<sha256 of the file>"
 expected_safe_tx_hash  = "0x<safeTxHash>"
 ```
 
-Destination RPC URLs (`OPTIMISM_RPC_URL`, `BASE_RPC_URL` in the example) come from the
+Destination RPC URLs (`BASE_RPC_URL`, `ARBITRUM_RPC_URL` in the example) come from the
 environment `attest.sh` runs in. Each owner then signs and proposes or confirms with
 `./attest.sh --config attest.toml --attest -- --ledger`, which never sees the key. Check the
 claim fields against the Forge Attest version you pin; this example follows v1.4.1.
@@ -978,9 +978,9 @@ planner, and its `nextNonce` is read on the destination fork, so a script names 
 
 ```solidity
 _useHome(registry, transmitter);
-uint256 optimism = _useDestination(vm.envString("OPTIMISM_RPC_URL"));
+uint256 base = _useDestination(vm.envString("BASE_RPC_URL"));
 
-_addLeaf(optimism, 0, deadline, calls, new bytes[](0));     // next free nonce, simulated as the receiver
+_addLeaf(base, 0, deadline, calls, new bytes[](0));         // next free nonce, simulated as the receiver
 MerklePackage memory pkg = _merklePackage();                // checks the plan, builds root, hashes, proofs
 _writeMerklePackage(pkg, "out/merkle.json");
 
