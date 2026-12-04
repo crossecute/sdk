@@ -68,28 +68,46 @@ const signWithLedger: SafeQueueSigner["signTypedData"] = async ({ domain, messag
   }
 };
 
-async function signedQueue(command: string, draftPath: string, owners: string[]): Promise<void> {
-  const draft = parseDeliveryBundle(readFileSync(draftPath, "utf8"));
-  const queue = new SafeQueue({ apiKey: process.env.SAFE_API_KEY });
-  if (command === "signed-export") {
-    process.stdout.write(serializeDeliveryBundle(await queue.exportBundle(draft, owners.map((owner) => address(owner, "owner")))));
-    return;
-  }
-  const [owner, ...flags] = owners;
-  let attest: SafeQueueSigner["attest"] = null;
-  if (!(flags.length === 1 && flags[0] === "--no-attest")) {
-    const options = new Map<string, string>();
-    for (let i = 0; i < flags.length; i += 2) {
-      const [name, value] = [flags[i], flags[i + 1]];
-      if (!["--attest", "--producer"].includes(name) || !value || options.has(name)) throw new Error(usage);
-      options.set(name, value);
+/**
+ * Splits `args` into positionals and flags, refusing an unknown or repeated flag. Each of `valued` takes the
+ * next argument as its value, whatever it looks like; each of `bare` takes none.
+ */
+function parseFlags(args: string[], valued: string[] = [], bare: string[] = []) {
+  const positionals: string[] = [], values = new Map<string, string>(), present = new Set<string>();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!arg.startsWith("--")) {
+      positionals.push(arg);
+      continue;
     }
-    const config = options.get("--attest");
-    const pin = options.get("--producer");
-    if (!config || !pin) throw new Error(usage);
+    if (present.has(arg) || (valued.includes(arg) ? i + 1 === args.length : !bare.includes(arg))) throw new Error(usage);
+    present.add(arg);
+    if (valued.includes(arg)) values.set(arg, args[++i]);
+  }
+  return { positionals, values, present };
+}
+
+const readDraft = (path: string) => parseDeliveryBundle(readFileSync(path, "utf8"));
+
+async function signedExport(args: string[]): Promise<void> {
+  const [draftPath, ...owners] = parseFlags(args).positionals;
+  if (!owners.length) throw new Error(usage);
+  const queue = new SafeQueue({ apiKey: process.env.SAFE_API_KEY });
+  process.stdout.write(serializeDeliveryBundle(await queue.exportBundle(readDraft(draftPath), owners.map((owner) => address(owner, "owner")))));
+}
+
+async function signedSign(action: "propose" | "confirm", args: string[]): Promise<void> {
+  const { positionals, values, present } = parseFlags(args, ["--attest", "--producer"], ["--no-attest"]);
+  const [draftPath, owner, ...extra] = positionals;
+  const config = values.get("--attest"), pin = values.get("--producer");
+  const attested = config !== undefined && pin !== undefined;
+  if (!owner || extra.length || (present.has("--no-attest") ? values.size > 0 : !attested)) throw new Error(usage);
+  let attest: SafeQueueSigner["attest"] = null;
+  if (attested) {
     const producer = parseProducerPin(pin);
     attest = { producer, run: () => attestPinned(config, producer) };
   }
+  const draft = readDraft(draftPath);
   if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error("signing requires an interactive terminal");
   const signer: SafeQueueSigner = {
     address: address(owner, "owner"),
@@ -110,11 +128,14 @@ async function signedQueue(command: string, draftPath: string, owners: string[])
     },
     signTypedData: signWithLedger,
   };
-  const hash = command === "signed-propose" ? await queue.propose(draft, signer) : await queue.confirm(draft, signer);
-  console.log(hash);
+  const queue = new SafeQueue({ apiKey: process.env.SAFE_API_KEY });
+  console.log(await queue[action](draft, signer));
 }
 
-function check(planPath: string, safeTxPath?: string, expectedSafeTxHash?: string): void {
+function check(args: string[]): void {
+  const { positionals: [planPath, safeTxPath, ...extra], values } = parseFlags(args, ["--safe-tx-hash"]);
+  const expectedSafeTxHash = values.get("--safe-tx-hash");
+  if (!planPath || extra.length || (expectedSafeTxHash !== undefined && !safeTxPath)) throw new Error(usage);
   const plan = parsePlan(readFileSync(planPath, "utf8"));
   requirePlan(plan);
   console.log(
@@ -143,52 +164,61 @@ function rpcFor(rpcEnv: string) {
   return createPublicClient({ transport: http(url) });
 }
 
-async function scaffold(kind: string, configPath: string, directory: string): Promise<void> {
+async function scaffold(args: string[]): Promise<void> {
+  const [kind, configPath, directory, ...extra] = parseFlags(args).positionals;
+  if (!directory || extra.length) throw new Error(usage);
   await scaffoldFromConfig(kind, readConfig(configPath), directory, rpcFor);
 }
 
 /** The client factory when the config's RPC variable is set, so a command can check the chain only if it can reach it. */
 const rpcWhenSet = (config: unknown) => process.env[parseArchiveConfig(config).rpcEnv] ? rpcFor : undefined;
 
-async function archive(action: string, [configPath, ...given]: string[]): Promise<void> {
+async function archive(args: string[]): Promise<void> {
+  const { positionals: [action, configPath, ...rest], values, present } = parseFlags(args, ["--max-lag"], ["--offline"]);
+  if (!configPath) throw new Error(usage);
+  const offline = present.has("--offline");
+  const maxLag = values.get("--max-lag");
+  if ((offline && !["witness", "catch-up", "leaf"].includes(action)) || (maxLag !== undefined && action !== "status")) {
+    throw new Error(usage);
+  }
   const config = readConfig(configPath);
-  const offline = given.includes("--offline");
-  const args = given.filter((arg) => arg !== "--offline");
-  if (offline && !["witness", "catch-up", "leaf"].includes(action)) throw new Error(usage);
   const print = (result: object) => {
     if (offline) console.error("offline: checked against the archive only, not for currency");
     console.log(JSON.stringify(result, null, 2));
   };
-  if (action === "sync" && !args.length) {
+  if (action === "sync" && !rest.length) {
     await syncFromConfig(config, rpcFor);
-  } else if (action === "verify" && !args.length) {
+  } else if (action === "verify" && !rest.length) {
     await verifyFromConfig(config, rpcWhenSet(config));
-  } else if (action === "status" && (!args.length || (args.length === 2 && args[0] === "--max-lag"))) {
-    const maxLag = args.length ? uint(args[1], "--max-lag") : undefined;
+  } else if (action === "status" && !rest.length) {
     const rpc = rpcWhenSet(config);
-    const status = await statusFromConfig(config, rpc, { maxLag });
+    const status = await statusFromConfig(config, rpc, { maxLag: maxLag === undefined ? undefined : uint(maxLag, "--max-lag") });
     if (!rpc) console.error(`lag not checked: set ${parseArchiveConfig(config).rpcEnv} to check it`);
     print(status);
-  } else if (action === "witness" && args.length === 1) {
-    print(await witnessFromConfig(config, args[0], rpcFor, { offline }));
-  } else if (action === "catch-up" && (args.length === 2 || args.length === 3)) {
-    print(await catchUpFromConfig(config, args[0], args[1], args[2], rpcFor, { offline }));
-  } else if (action === "leaf" && args.length === 5) {
-    const [transmitter, root, leafHash, receiverRpcEnv, receiver] = args;
+  } else if (action === "witness" && rest.length === 1) {
+    print(await witnessFromConfig(config, rest[0], rpcFor, { offline }));
+  } else if (action === "catch-up" && (rest.length === 2 || rest.length === 3)) {
+    print(await catchUpFromConfig(config, rest[0], rest[1], rest[2], rpcFor, { offline }));
+  } else if (action === "leaf" && rest.length === 5) {
+    const [transmitter, root, leafHash, receiverRpcEnv, receiver] = rest;
     print(await leafFromConfig(config, { transmitter, root, leafHash, receiverRpcEnv, receiver }, rpcFor, { offline }));
   } else {
     throw new Error(usage);
   }
 }
 
-async function main([command, path, ...args]: string[]): Promise<void> {
-  if (!path) throw new Error(usage);
-  if (command === "scaffold" && args.length === 2) return scaffold(path, args[0], args[1]);
-  if (command === "archive" && args.length) return archive(path, args);
-  if (command === "check" && args.length <= 1) return check(path, args[0]);
-  if (command === "check" && args.length === 3 && args[1] === "--safe-tx-hash") return check(path, args[0], args[2]);
-  if (["signed-propose", "signed-confirm", "signed-export"].includes(command)) return signedQueue(command, path, args);
-  throw new Error(usage);
+const commands: Record<string, (args: string[]) => void | Promise<void>> = {
+  check,
+  "signed-propose": (args) => signedSign("propose", args),
+  "signed-confirm": (args) => signedSign("confirm", args),
+  "signed-export": signedExport,
+  scaffold,
+  archive,
+};
+
+async function main([command, ...args]: string[]): Promise<void> {
+  if (!Object.hasOwn(commands, command ?? "")) throw new Error(usage);
+  await commands[command](args);
 }
 
 try {
