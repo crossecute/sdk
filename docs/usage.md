@@ -4,7 +4,7 @@ Use Foundry to simulate destination calls and build a Safe transaction on the ho
 Give the plan and Safe typed data to the reviewer, who can check that the transaction
 matches the plan before signing.
 
-- [Build a transaction for two destinations](#foundry)
+- [Build a transaction for two destinations](#foundry), first [on local forks](#try-it-on-local-forks)
 - [Verify a transaction you received](#verify-a-transaction)
 - [Use the TypeScript API](#typescript)
 - [Reproduce with Forge Attest](#forge-attest)
@@ -38,8 +38,56 @@ scripts never need `ffi`.
 
 The [example script](../script/Example.s.sol) simulates transferring ownership of one
 contract on each of two destination chains, then prepares a single transaction for the home
-Safe. Its home is Ethereum and its destinations are Base and Arbitrum. Use the contract
-addresses of your own test deployment.
+Safe. Its home is Ethereum and its destinations are Base and Arbitrum. Nothing of Crossecute's is
+deployed yet, so start by [running it on local forks](#try-it-on-local-forks), which deploys the
+protocol release and sets every input the script reads. Steps 1 to 4 then set up the same script
+in your own project.
+
+### Try it on local forks
+
+`scripts/local-stack.sh` in this repository starts [anvil](https://getfoundry.sh/anvil/) forks of
+Ethereum, Base and Arbitrum and deploys what the example needs into them. It needs Foundry, Node.js,
+pnpm, Python 3, git, and an archive RPC URL for each chain.
+
+```bash
+git clone https://github.com/crossecute/sdk crossecute-sdk
+cd crossecute-sdk
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm run build
+export RPC_URL_ETHEREUM='<Ethereum RPC URL>'
+export RPC_URL_BASE='<Base RPC URL>'
+export RPC_URL_ARBITRUM='<Arbitrum RPC URL>'
+scripts/local-stack.sh
+```
+
+The first run clones crossecute/protocol at the pinned revision into `./protocol` and builds it,
+which takes a few minutes. The script then starts nodes on ports 8545, 8546 and 8547 (set
+`LOCAL_STACK_PORT` to move them). On the Ethereum fork it deploys the release's LayerZero contracts
+as the fork suite does ([Development](#development)), a 1-of-1 Safe 1.5.0 owned by anvil's first
+default account, and a conduit that Safe owns. On Base and Arbitrum it deploys an `Ownable` target
+owned by the conduit's receiver. It writes the addresses to `out/local-stack.env` and keeps the
+nodes running until you press Ctrl-C.
+
+In a second shell in the same directory:
+
+```bash
+source out/local-stack.env
+forge script script/Example.s.sol:Example --fork-url "$MAINNET_RPC_URL"
+node dist/cli.js check out/example-plan.json out/example-safe-tx.json
+```
+
+`check` prints a bootstrap for chain 8453 and one for chain 42161, nonce 0, and the safeTxHash the
+script printed. The fee is LayerZero's quote on the Ethereum fork. Nothing relays messages between
+the local nodes, so the walkthrough ends at the checked transaction.
+
+The nodes fetch state they have not cached from your RPCs, at the block each one forked from, for as
+long as they run. An RPC without archive state stops answering once that block ages out of its
+history: publicnode's keyless endpoints refused these requests about five minutes after the fork
+(checked 2026-12-04), and the script then fails with the RPC's error. Restarting the nodes forks
+newer blocks.
+
+Given a command, `scripts/local-stack.sh` runs it with `out/local-stack.env` loaded and then stops
+the nodes, as the `fork` workflow does.
 
 ### 1. Set up the project
 
@@ -60,7 +108,9 @@ The transmitter must be owned by a Safe with a [supported MultiSendCallOnly depl
 On each destination, the Crossecute receiver must own the target contract so it can
 call `transferOwnership`. Choose the new owner address and the Safe nonce you intend to use.
 
-Replace each placeholder before running the example:
+Replace each placeholder before running the example, or, while the
+[local forks](#try-it-on-local-forks) run, `source` the SDK checkout's `out/local-stack.env`, which
+sets every one:
 
 ```bash
 export MAINNET_RPC_URL='<Ethereum RPC URL>'
@@ -311,7 +361,8 @@ pinned forks of Ethereum, Base, Arbitrum and Fraxtal. Nothing of Crossecute's is
 the suite deploys the pinned protocol release into each fork from that release's own build
 artifacts, linking its libraries through Arachnid's factory as the protocol's deploy scripts do.
 `LzReleaseFixture._lzStack` is the one place that deployment happens; once the release is live it
-returns the live addresses instead.
+returns the live addresses instead. `fork/LocalStack.s.sol` runs the same deployment for
+[Try it on local forks](#try-it-on-local-forks).
 
 | Test | What it checks against the real contracts |
 | --- | --- |
