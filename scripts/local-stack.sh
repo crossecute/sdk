@@ -46,7 +46,8 @@ start() {
     kill -0 "$!" 2>/dev/null || break
     sleep 0.5
   done
-  echo "anvil for $1 did not start; see out/local-stack/$1.log" >&2
+  echo "anvil for $1 did not start; the end of out/local-stack/$1.log:" >&2
+  tail -n 20 "out/local-stack/$1.log" >&2
   exit 1
 }
 start ethereum "$RPC_URL_ETHEREUM" "$port"
