@@ -57,8 +57,8 @@ Each chain needs an RPC that serves, from `guardFromBlock` onward:
 
 An RPC that silently omits logs produces an archive that lacks them: `sync` succeeds, and `verify` fails
 only when a log it needs is missing. The same applies to a provider that serves a recent window only: see
-[RPC without history](#rpc-without-history). Whether a given provider meets these is yours to test before
-relying on it; this template has not been run against one.
+"An RPC without history" under [After a failure](#after-a-failure). Whether a given provider meets these
+is yours to test before relying on it; this template has not been run against one.
 
 ## Schedule it
 
