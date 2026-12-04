@@ -1,9 +1,9 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Address, type Hex, type PublicClient } from "viem";
+import { type Address, type PublicClient } from "viem";
 import { AuthoritySource, planAuthorityCatchUp } from "./authority.js";
-import { address, array, bytesHex, object, text, uint } from "./json.js";
+import { address, array, bytesHex, callList, object, text, uint } from "./json.js";
 import { parseMerklePackage } from "./merkle.js";
 import {
   type AuthorityRelayInputEntry, type ScaffoldInput, type ScaffoldKind, DEFAULT_FEE_BUFFER_BPS, SCAFFOLD_INPUT_ENV, rpcEnvName, safeGuard,
@@ -25,14 +25,6 @@ const kindKeys: Record<ScaffoldKind, { required: string[]; optional: string[] }>
   "authority-relay": { required: ["guardFromBlock", "relays"], optional: ["multicall"] },
 };
 
-function callsFrom(v: unknown, at: string) {
-  return array(v, at).map((c, i) => {
-    const o = object(c, ["target", "value", "data"], `${at}[${i}]`);
-    return { target: address(o.target, `${at}[${i}].target`), value: uint(o.value, `${at}[${i}].value`), data: bytesHex(o.data, `${at}[${i}].data`) };
-  });
-}
-const bytesFrom = (v: unknown, at: string): Hex[] => array(v, at).map((b, i) => bytesHex(b, `${at}[${i}]`));
-
 /** The next update for one receiver, or null when it is current. */
 async function relayEntry(
   raw: unknown, at: string, source: AuthoritySource, sourceRpc: ScaffoldClient, rpcFor: (env: string) => ScaffoldClient,
@@ -45,7 +37,7 @@ async function relayEntry(
   const plan = await planAuthorityCatchUp({
     source, sourceRpc, receiverRpc, destinationChainId: BigInt(await receiverRpc.getChainId()), destinationBlock,
     safe, nonce, transmitter: address(r.transmitter, `${at}.transmitter`), receiver: address(r.receiver, `${at}.receiver`),
-    attributes: bytesFrom(r.attributes, `${at}.attributes`),
+    attributes: array(r.attributes, `${at}.attributes`, bytesHex),
   });
   if (plan.status === "current") {
     log(`Receiver ${r.receiver} is current at ${plan.destination.updateHead}.`);
@@ -87,8 +79,8 @@ export async function scaffoldFromConfig(
   if (kind === "signed-send") {
     input = {
       kind, ...header, transmitter: address(c.transmitter, "transmitter"),
-      destinationChainId: uint(c.destinationChainId, "destinationChainId"), calls: callsFrom(c.calls, "calls"),
-      attributes: bytesFrom(c.attributes, "attributes"), feeBufferBps,
+      destinationChainId: uint(c.destinationChainId, "destinationChainId"), calls: callList(c.calls, "calls"),
+      attributes: array(c.attributes, "attributes", bytesHex), feeBufferBps,
     };
   } else if (kind === "register-root") {
     input = {
@@ -105,8 +97,8 @@ export async function scaffoldFromConfig(
       });
       input = {
         kind, ...header, transmitter: address(c.transmitter, "transmitter"),
-        destinationChainId: uint(c.destinationChainId, "destinationChainId"), setupCalls: callsFrom(c.setupCalls, "setupCalls"),
-        attributes: bytesFrom(c.attributes, "attributes"), feeBufferBps, authority: await source.witness(header.safe, selection),
+        destinationChainId: uint(c.destinationChainId, "destinationChainId"), setupCalls: callList(c.setupCalls, "setupCalls"),
+        attributes: array(c.attributes, "attributes", bytesHex), feeBufferBps, authority: await source.witness(header.safe, selection),
       };
     } else {
       const relays: AuthorityRelayInputEntry[] = [];

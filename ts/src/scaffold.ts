@@ -3,7 +3,7 @@ import { authorityRelayBatchEnvelope, buildAuthorityRelayProposal } from "./auth
 import { buildDeliveryBundle, serializeDeliveryBundle } from "./bundle.js";
 import { type Call, encodeBootstrap, encodeCalls, encodeEvmChain } from "./encoding.js";
 import { commitPattern } from "./forgeAttest.js";
-import { address, array, bytesHex, object, text, uint, word } from "./json.js";
+import { address, array, bytesHex, callList, object, text, uint, word } from "./json.js";
 import { type MerklePackage, merklePackageFromJsonObject, merklePackageToJsonObject, requireMerklePackage } from "./merkle.js";
 import { type SafeTx, type SafeTxEnvelope, safeTxHashes } from "./safeTx.js";
 import {
@@ -138,31 +138,23 @@ export function serializeScaffoldInput(input: ScaffoldInput): string {
   return JSON.stringify(inputObject(input)) + "\n";
 }
 
-function callsFrom(v: unknown, at: string): Call[] {
-  return array(v, at).map((c, i) => {
-    const o = object(c, ["target", "value", "data"], `${at}[${i}]`);
-    return { target: address(o.target, `${at}[${i}].target`), value: uint(o.value, `${at}[${i}].value`), data: bytesHex(o.data, `${at}[${i}].data`) };
-  });
-}
-const bytesFrom = (v: unknown, at: string) => array(v, at).map((b, i) => bytesHex(b, `${at}[${i}]`));
-
 function graphFrom(v: unknown, at: string): AuthorityGraph {
   return {
-    nodes: array(object(v, ["nodes"], at).nodes, `${at}.nodes`).map((n, i) => {
-      const node = object(n, ["record", "position"], `${at}.nodes[${i}]`);
-      const r = object(node.record, ["safe", "threshold", "owners"], `${at}.nodes[${i}].record`);
+    nodes: array(object(v, ["nodes"], at).nodes, `${at}.nodes`, (n, at) => {
+      const node = object(n, ["record", "position"], at);
+      const r = object(node.record, ["safe", "threshold", "owners"], `${at}.record`);
       return {
         record: {
-          safe: address(r.safe, `${at}.nodes[${i}].record.safe`),
-          threshold: uint(r.threshold, `${at}.nodes[${i}].record.threshold`),
-          owners: array(r.owners, `${at}.nodes[${i}].record.owners`).map((o, j) => {
-            const owner = object(o, ["owner", "kind"], `${at}.nodes[${i}].record.owners[${j}]`);
-            const kind = uint(owner.kind, `${at}.nodes[${i}].record.owners[${j}].kind`);
-            if (kind > 1n) throw new Error(`${at}.nodes[${i}].record.owners[${j}].kind: not 0 or 1`);
-            return { owner: address(owner.owner, `${at}.nodes[${i}].record.owners[${j}].owner`), kind: Number(kind) as 0 | 1 };
+          safe: address(r.safe, `${at}.record.safe`),
+          threshold: uint(r.threshold, `${at}.record.threshold`),
+          owners: array(r.owners, `${at}.record.owners`, (o, at) => {
+            const owner = object(o, ["owner", "kind"], at);
+            const kind = uint(owner.kind, `${at}.kind`);
+            if (kind > 1n) throw new Error(`${at}.kind: not 0 or 1`);
+            return { owner: address(owner.owner, `${at}.owner`), kind: Number(kind) as 0 | 1 };
           }),
         },
-        position: word(node.position, `${at}.nodes[${i}].position`),
+        position: word(node.position, `${at}.position`),
       };
     }),
   };
@@ -183,8 +175,8 @@ export function parseScaffoldInput(json: string): ScaffoldInput {
     const o = object(raw, [...headerKeys, "transmitter", "destinationChainId", "calls", "attributes", "feeBufferBps"], "input");
     input = {
       kind, ...header(o), transmitter: address(o.transmitter, "transmitter"),
-      destinationChainId: uint(o.destinationChainId, "destinationChainId"), calls: callsFrom(o.calls, "calls"),
-      attributes: bytesFrom(o.attributes, "attributes"), feeBufferBps: uint(o.feeBufferBps, "feeBufferBps"),
+      destinationChainId: uint(o.destinationChainId, "destinationChainId"), calls: callList(o.calls, "calls"),
+      attributes: array(o.attributes, "attributes", bytesHex), feeBufferBps: uint(o.feeBufferBps, "feeBufferBps"),
     };
   } else if (kind === "register-root") {
     const o = object(raw, [...headerKeys, "transmitter", "merkle"], "input");
@@ -193,16 +185,15 @@ export function parseScaffoldInput(json: string): ScaffoldInput {
     const o = object(raw, [...headerKeys, "transmitter", "destinationChainId", "setupCalls", "attributes", "feeBufferBps", "authority"], "input");
     input = {
       kind, ...header(o), transmitter: address(o.transmitter, "transmitter"),
-      destinationChainId: uint(o.destinationChainId, "destinationChainId"), setupCalls: callsFrom(o.setupCalls, "setupCalls"),
-      attributes: bytesFrom(o.attributes, "attributes"), feeBufferBps: uint(o.feeBufferBps, "feeBufferBps"),
+      destinationChainId: uint(o.destinationChainId, "destinationChainId"), setupCalls: callList(o.setupCalls, "setupCalls"),
+      attributes: array(o.attributes, "attributes", bytesHex), feeBufferBps: uint(o.feeBufferBps, "feeBufferBps"),
       authority: graphFrom(o.authority, "authority"),
     };
   } else if (kind === "authority-relay") {
     const o = object(raw, [...headerKeys, "relays"], "input", ["multicall"]);
     input = {
       kind, ...header(o), ...(o.multicall !== undefined && { multicall: address(o.multicall, "multicall") }),
-      relays: array(o.relays, "relays").map((v, i) => {
-        const at = `relays[${i}]`;
+      relays: array(o.relays, "relays", (v, at) => {
         const r = object(v, ["transmitter", "destinationChainId", "destinationBlock", "destinationRpcEnv", "receiver",
           "previousHead", "previousAuthorityHash", "recipient", "submission", "attributes"], at);
         return {
@@ -212,7 +203,7 @@ export function parseScaffoldInput(json: string): ScaffoldInput {
           receiver: address(r.receiver, `${at}.receiver`), previousHead: word(r.previousHead, `${at}.previousHead`),
           previousAuthorityHash: word(r.previousAuthorityHash, `${at}.previousAuthorityHash`),
           recipient: bytesHex(r.recipient, `${at}.recipient`), submission: bytesHex(r.submission, `${at}.submission`),
-          attributes: bytesFrom(r.attributes, `${at}.attributes`),
+          attributes: array(r.attributes, `${at}.attributes`, bytesHex),
         };
       }),
     };

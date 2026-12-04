@@ -137,9 +137,9 @@ export function deliveryBundleFromJsonObject(raw: unknown): DeliveryBundle {
     safeTxHash: word(o.safeTxHash, "bundle.safeTxHash"),
     evidence: {
       signedSafeTx: signedTxFromJSON(o.signedSafeTx, "bundle.signedSafeTx"),
-      nestedApprovals: array(o.nestedApprovals, "bundle.nestedApprovals").map((r, i): NestedSafeApproval => {
-        const n = object(r, ["childSafe", "messageHash", "approval"], `bundle.nestedApprovals[${i}]`);
-        return { childSafe: address(n.childSafe, "childSafe"), messageHash: word(n.messageHash, "messageHash"), approval: signedTxFromJSON(n.approval, `bundle.nestedApprovals[${i}].approval`) };
+      nestedApprovals: array(o.nestedApprovals, "bundle.nestedApprovals", (r, at): NestedSafeApproval => {
+        const n = object(r, ["childSafe", "messageHash", "approval"], at);
+        return { childSafe: address(n.childSafe, `${at}.childSafe`), messageHash: word(n.messageHash, `${at}.messageHash`), approval: signedTxFromJSON(n.approval, `${at}.approval`) };
       }),
     },
     ...(o.merkle !== null && { merkle: merklePackageFromJsonObject(o.merkle) }),

@@ -54,19 +54,17 @@ function parseSegment(value: unknown, scope: ArchiveScope, at: string): ArchiveS
     fromBlock: uint(o.fromBlock, `${at}.fromBlock`),
     toBlock: uint(o.toBlock, `${at}.toBlock`),
     toBlockHash: word(o.toBlockHash, `${at}.toBlockHash`),
-    logs: array(o.logs, `${at}.logs`).map((entry, i) => {
-      const where = `${at}.logs[${i}]`;
+    logs: array(o.logs, `${at}.logs`, (entry, where) => {
       const l = object(entry, ["blockNumber", "blockHash", "transactionHash", "logIndex", "topics", "data"], where);
       return {
         blockNumber: uint(l.blockNumber, `${where}.blockNumber`), blockHash: word(l.blockHash, `${where}.blockHash`),
         transactionHash: word(l.transactionHash, `${where}.transactionHash`),
         logIndex: Number(uint(l.logIndex, `${where}.logIndex`)),
-        topics: array(l.topics, `${where}.topics`).map((t, j) => word(t, `${where}.topics[${j}]`)),
+        topics: array(l.topics, `${where}.topics`, word),
         data: bytesHex(l.data, `${where}.data`),
       };
     }),
-    approvals: array(o.approvals, `${at}.approvals`).map((entry, i) => {
-      const where = `${at}.approvals[${i}]`;
+    approvals: array(o.approvals, `${at}.approvals`, (entry, where) => {
       const a = object(entry, ["childSafe", "messageHash", "blockNumber", "result"], where);
       return {
         childSafe: address(a.childSafe, `${where}.childSafe`), messageHash: word(a.messageHash, `${where}.messageHash`),

@@ -37,23 +37,23 @@ export function parsePlan(json: string): Plan {
     owner: address(raw.owner, "owner"),
     transmitter: address(raw.transmitter, "transmitter"),
     fee: uint(raw.fee, "fee"),
-    calls: array(raw.calls, "calls").map((c: any, i) => ({
-      to: address(c.to, `calls[${i}].to`),
-      value: uint(c.value, `calls[${i}].value`),
-      data: bytesHex(c.data, `calls[${i}].data`),
+    calls: array(raw.calls, "calls", (c: any, at) => ({
+      to: address(c.to, `${at}.to`),
+      value: uint(c.value, `${at}.value`),
+      data: bytesHex(c.data, `${at}.data`),
     })),
-    batches: array(raw.batches, "batches").map((b: any, i) => {
-      if (typeof b.bootstrap !== "boolean") throw new Error(`batches[${i}].bootstrap: not a boolean`);
+    batches: array(raw.batches, "batches", (b: any, at) => {
+      if (typeof b.bootstrap !== "boolean") throw new Error(`${at}.bootstrap: not a boolean`);
       return {
-        chainId: uint(b.chainId, `batches[${i}].chainId`),
-        receiver: address(b.receiver, `batches[${i}].receiver`),
+        chainId: uint(b.chainId, `${at}.chainId`),
+        receiver: address(b.receiver, `${at}.receiver`),
         bootstrap: b.bootstrap,
-        gasUsed: uint(b.gasUsed, `batches[${i}].gasUsed`),
-        attributes: array(b.attributes, `batches[${i}].attributes`).map((a, j) => bytesHex(a, `batches[${i}].attributes[${j}]`)),
-        calls: array(b.calls, `batches[${i}].calls`).map((c: any, j) => ({
-          target: address(c.target, `batches[${i}].calls[${j}].target`),
-          value: uint(c.value, `batches[${i}].calls[${j}].value`),
-          data: bytesHex(c.data, `batches[${i}].calls[${j}].data`),
+        gasUsed: uint(b.gasUsed, `${at}.gasUsed`),
+        attributes: array(b.attributes, `${at}.attributes`, bytesHex),
+        calls: array(b.calls, `${at}.calls`, (c: any, at) => ({
+          target: address(c.target, `${at}.target`),
+          value: uint(c.value, `${at}.value`),
+          data: bytesHex(c.data, `${at}.data`),
         })),
       };
     }),
