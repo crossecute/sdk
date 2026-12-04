@@ -12,3 +12,9 @@ export const safeAbi = parseAbi([
 
 /** `MultiSend` and `MultiSendCallOnly`. */
 export const multiSendAbi = parseAbi(["function multiSend(bytes transactions) payable"]);
+
+/** Multicall3, the atomic outer executor of authority updates and relay batches. */
+export const multicallAbi = parseAbi([
+  "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[])",
+  "function aggregate3Value((address target, bool allowFailure, uint256 value, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[])",
+]);

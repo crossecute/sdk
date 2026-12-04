@@ -1,5 +1,5 @@
 import { type Address, type Hex, getAbiItem, sliceHex, size, toFunctionSelector } from "viem";
-import { AuthoritySource } from "./authority.js";
+import { AuthoritySource } from "./authoritySource.js";
 import { InvalidSignedEvidence, requireSafeQuorum } from "./quorum.js";
 import { isContractRevert } from "./rpc.js";
 import {

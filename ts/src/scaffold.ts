@@ -1,5 +1,5 @@
 import { type Address, type Hex, type PublicClient, getAddress, isAddressEqual, size, sliceHex, zeroHash } from "viem";
-import { authorityRelayBatchEnvelope, buildAuthorityRelayProposal } from "./authority.js";
+import { authorityRelayBatchEnvelope, buildAuthorityRelayProposal } from "./authorityRelay.js";
 import { buildDeliveryBundle, serializeDeliveryBundle } from "./bundle.js";
 import { type Call, encodeBootstrap, encodeCalls, encodeEvmChain } from "./encoding.js";
 import { commitPattern } from "./forgeAttest.js";
