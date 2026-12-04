@@ -1,7 +1,7 @@
 import { TransmitterBaseAbi } from "@crossecute/protocol/abi";
 import { type Address, type Hex, encodeFunctionData } from "viem";
 import { type Call, encodeBootstrap, encodeCalls, encodeEvm, encodeEvmChain } from "./encoding.js";
-import { address, array, bytesHex, uint } from "./json.js";
+import { type Codec, calls, constant, field, list, mapped, table } from "./codec.js";
 
 export const PLAN_VERSION = "crossecute-plan/1";
 
@@ -28,36 +28,30 @@ export type Plan = {
   batches: Batch[];
 };
 
+/**
+ * `PlanJson.planFile`'s layout. Solidity writes plans, so only the reader is used; the writers record what
+ * `PlanJson` emits: checksummed addresses and lowercase hex.
+ */
+const planCodec: Codec<Plan> = mapped(
+  table({
+    version: constant(PLAN_VERSION, "plan version"),
+    homeChainId: field.uint,
+    owner: field.checksummed,
+    transmitter: field.checksummed,
+    fee: field.uint,
+    calls: list(table({ to: field.checksummed, value: field.uint, data: field.lowerBytes })),
+    batches: list(table({
+      chainId: field.uint, receiver: field.checksummed, bootstrap: field.boolean, gasUsed: field.uint,
+      attributes: list(field.lowerBytes), calls,
+    })),
+  }),
+  ({ version: _, ...plan }) => plan,
+  (plan) => ({ ...plan, version: PLAN_VERSION as typeof PLAN_VERSION }),
+);
+
 /** Parses and type-checks a plan file. Does not check that its calls match its batches; see `requirePlan`. */
 export function parsePlan(json: string): Plan {
-  const raw = JSON.parse(json);
-  if (raw.version !== PLAN_VERSION) throw new Error(`unsupported plan version ${raw.version}`);
-  return {
-    homeChainId: uint(raw.homeChainId, "homeChainId"),
-    owner: address(raw.owner, "owner"),
-    transmitter: address(raw.transmitter, "transmitter"),
-    fee: uint(raw.fee, "fee"),
-    calls: array(raw.calls, "calls", (c: any, at) => ({
-      to: address(c.to, `${at}.to`),
-      value: uint(c.value, `${at}.value`),
-      data: bytesHex(c.data, `${at}.data`),
-    })),
-    batches: array(raw.batches, "batches", (b: any, at) => {
-      if (typeof b.bootstrap !== "boolean") throw new Error(`${at}.bootstrap: not a boolean`);
-      return {
-        chainId: uint(b.chainId, `${at}.chainId`),
-        receiver: address(b.receiver, `${at}.receiver`),
-        bootstrap: b.bootstrap,
-        gasUsed: uint(b.gasUsed, `${at}.gasUsed`),
-        attributes: array(b.attributes, `${at}.attributes`, bytesHex),
-        calls: array(b.calls, `${at}.calls`, (c: any, at) => ({
-          target: address(c.target, `${at}.target`),
-          value: uint(c.value, `${at}.value`),
-          data: bytesHex(c.data, `${at}.data`),
-        })),
-      };
-    }),
-  };
+  return planCodec.read(JSON.parse(json), "plan");
 }
 
 /** The transmitter calldata that carries `batch`, as `CrossecuteScript._homeCallFor` builds it. */
