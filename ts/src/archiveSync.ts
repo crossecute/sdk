@@ -1,5 +1,5 @@
 import {
-  type Address, type Hex, type PublicClient, encodeFunctionResult, isAddressEqual, parseEventLogs,
+  type Address, type Hex, type PublicClient, encodeFunctionResult, getAbiItem, isAddressEqual, parseEventLogs,
 } from "viem";
 import { type ArchivedApproval, type ArchivedLog, EvidenceArchive } from "./archive.js";
 import { visitNestedApprovals } from "./quorum.js";
@@ -14,7 +14,7 @@ const APPROVAL_LIMIT = 1024;
 /** Successful requests before a reduced log range doubles again. */
 const GROW_AFTER = 8;
 
-const registrationPublished = crossecuteGuardAbi.find((entry) => entry.name === "RootRegistrationPublished")!;
+const registrationPublished = getAbiItem({ abi: crossecuteGuardAbi, name: "RootRegistrationPublished" });
 
 export type SyncResult = {
   /** Undefined while no block at or after the guard's first has been finalized. */

@@ -1,10 +1,11 @@
-import { type Address, type Hex, type PublicClient, getAddress, isAddressEqual, parseAbi, size, sliceHex, zeroHash } from "viem";
+import { type Address, type Hex, type PublicClient, getAddress, isAddressEqual, size, sliceHex, zeroHash } from "viem";
 import { authorityRelayBatchEnvelope, buildAuthorityRelayProposal } from "./authority.js";
 import { buildDeliveryBundle, serializeDeliveryBundle } from "./bundle.js";
 import { type Call, encodeBootstrap, encodeCalls, encodeEvmChain } from "./encoding.js";
 import { commitPattern } from "./forgeAttest.js";
 import { address, array, bytesHex, callList, object, text, uint, word } from "./json.js";
 import { type MerklePackage, merklePackageFromJsonObject, merklePackageToJsonObject, requireMerklePackage } from "./merkle.js";
+import { safeAbi } from "./safeAbi.js";
 import { type SafeTx, type SafeTxEnvelope, safeTxHashes } from "./safeTx.js";
 import {
   type AuthorityGraph, type SafeTxEvidence, authorityGraphHash, bootstrapCalldataSigned, encodeBootstrapBodySigned,
@@ -218,12 +219,6 @@ export function parseScaffoldInput(json: string): ScaffoldInput {
 
 export type ScaffoldRpc = Pick<PublicClient, "readContract" | "getBalance">;
 
-const safeAbi = parseAbi([
-  "function VERSION() view returns (string)",
-  "function nonce() view returns (uint256)",
-  "function getThreshold() view returns (uint256)",
-  "function getStorageAt(uint256 offset, uint256 length) view returns (bytes)",
-]);
 /** Safe's `GuardManager.GUARD_STORAGE_SLOT`, as `GuardDiscovery` reads it. */
 const GUARD_STORAGE_SLOT = 0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8n;
 
