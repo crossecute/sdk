@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parsePlan } from "../src/plan.js";
-import { requireSafeTx, multiSendCallOnly, parseSafeTxTypedData, safeTxHashes } from "../src/safeTx.js";
+import {
+  requireSafeTx, multiSendCallOnly, parseSafeTxTypedData, safeTxFieldNames, safeTxHashes, serializeSafeTxFields,
+} from "../src/safeTx.js";
 
 // Written by test/SafeTx.t.sol's test_typedDataFile: a two-batch plan through MultiSendCallOnly.
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -72,6 +74,20 @@ describe("Safe transaction typed data", () => {
     const raw = JSON.parse(envelopeJson);
     raw.types.SafeTx.reverse();
     expect(() => parseSafeTxTypedData(JSON.stringify(raw))).toThrow("SafeTx types");
+  });
+
+  it("names each malformed message field by its path", () => {
+    const edited = (f: (raw: any) => void) => { const raw = JSON.parse(envelopeJson); f(raw); return JSON.stringify(raw); };
+    expect(() => parseSafeTxTypedData(edited((r) => { r.message.to = 5; }))).toThrow("message.to: not an address");
+    expect(() => parseSafeTxTypedData(edited((r) => { r.message.gasToken = "0x12"; }))).toThrow("message.gasToken: not an address");
+    expect(() => parseSafeTxTypedData(edited((r) => { r.message.operation = "2"; }))).toThrow("message.operation: not 0 or 1");
+    expect(() => parseSafeTxTypedData(edited((r) => { r.message.value = 1; }))).toThrow("message.value: not a decimal string");
+    expect(() => parseSafeTxTypedData(edited((r) => { delete r.message.nonce; }))).toThrow("message: fields must be exactly");
+    expect(() => parseSafeTxTypedData(edited((r) => { delete r.message; }))).toThrow("message: not an object");
+  });
+
+  it("writes the message fields in SafeTx type order", () => {
+    expect(Object.keys(serializeSafeTxFields(parseSafeTxTypedData(envelopeJson).tx))).toEqual(safeTxFieldNames);
   });
 
   it("repeats the Solidity MultiSendCallOnly table", () => {

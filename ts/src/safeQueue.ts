@@ -52,7 +52,7 @@ function matchingTransaction(value: unknown, draft: DeliveryBundle): Record<stri
   const envelope = {
     chainId: uint(record.chainId, "queue.chainId"),
     safe: address(record.safe, "queue.safe"),
-    tx: parseSafeTxFields(message),
+    tx: parseSafeTxFields(message, "queue"),
   };
   if (word(record.safeTxHash, "queue.safeTxHash") !== draft.safeTxHash ||
       safeTxHashes(envelope).safeTxHash !== draft.safeTxHash) {

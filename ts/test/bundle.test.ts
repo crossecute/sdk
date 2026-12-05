@@ -122,7 +122,12 @@ describe("delivery bundle checks", () => {
     expect(() => b.parseDeliveryBundle(edit(standalone(), (o) => { o.extra = true; }))).toThrow("fields must be exactly");
     expect(() => b.parseDeliveryBundle(edit(standalone(), (o) => { delete o.merkle; }))).toThrow("fields must be exactly");
     expect(() => b.parseDeliveryBundle(edit(standalone(), (o) => { o.signedSafeTx.signatures = "0x123"; }))).toThrow("not complete hex bytes");
-    expect(() => b.parseDeliveryBundle(edit(standalone(), (o) => { o.signedSafeTx.safeTx.extra = "1"; }))).toThrow("fields must be exactly");
+    expect(() => b.parseDeliveryBundle(edit(standalone(), (o) => { o.signedSafeTx.safeTx.extra = "1"; })))
+      .toThrow("bundle.signedSafeTx.safeTx: fields must be exactly");
+    expect(() => b.parseDeliveryBundle(edit(standalone(), (o) => { o.signedSafeTx.safeTx.value = 4; })))
+      .toThrow("bundle.signedSafeTx.safeTx.value: not a decimal string");
+    expect(() => b.parseDeliveryBundle(edit(standalone(), (o) => { o.nestedApprovals[0].approval.safeTx.to = null; })))
+      .toThrow("bundle.nestedApprovals[0].approval.safeTx.to: not an address");
     expect(() => b.parseDeliveryBundle(edit(standalone(), (o) => { o.homeChainId = 1; }))).toThrow("not a decimal string");
     expect(() => b.parseDeliveryBundle(edit(standalone(), (o) => { o.safe = "0x12"; }))).toThrow("not an address");
   });

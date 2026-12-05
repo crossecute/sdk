@@ -121,6 +121,13 @@ describe("signed dispatch through Safe Queue", () => {
     expect(owner.acknowledge).not.toHaveBeenCalled();
   });
 
+  it("names a malformed returned SafeTx field by its path", async () => {
+    const input = draft();
+    const { record } = mockQueue(input);
+    Object.assign(record, { gasToken: "0x12" });
+    await expect(queue.confirm(input, signer(bob))).rejects.toThrow("queue.gasToken: not an address");
+  });
+
   it("rejects missing, duplicate and nonportable confirmations at export", async () => {
     const input = draft();
     const { record } = mockQueue(input);
