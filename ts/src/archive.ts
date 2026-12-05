@@ -30,7 +30,14 @@ const manifestCodec = table({
   version: constant("1", "archive version"), chainId: field.uint, guard: field.checksummed, fromBlock: field.uint,
 });
 
-const logIndex: Codec<number> = { read: (v, at) => Number(uint(v, at)), write: (v) => v.toString() };
+const logIndex: Codec<number> = {
+  read(v, at) {
+    const n = uint(v, at);
+    if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`${at}: exceeds Number.MAX_SAFE_INTEGER`);
+    return Number(n);
+  },
+  write: (v) => v.toString(),
+};
 
 const segmentTable = table({
   chainId: field.uint,

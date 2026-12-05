@@ -5,7 +5,7 @@ import { type Hex, decodeFunctionResult, encodeFunctionData, sliceHex, toHex, ze
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EvidenceArchive, type SyncOptions, crossecuteGuardAbi, syncEvidenceArchive } from "../src/index.js";
 import {
-  type RecordedCall, type Tamper, chainId, child, guard, lone, recordedClient, replace, topics, v, vector,
+  type RecordedCall, type Tamper, chainId, child, guard, lone, recordedClient, replace, topics, vector,
 } from "./evidenceVector.js";
 
 const approvalSelector = sliceHex(encodeFunctionData({
