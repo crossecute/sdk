@@ -35,15 +35,15 @@ function unsignedDraft(input: DeliveryBundle): DeliveryBundle {
   return draft;
 }
 
-function fields(value: unknown): Record<string, unknown> {
+function fields(value: unknown, at: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error("invalid Safe Queue response");
+    throw new Error(`${at}: not an object`);
   }
   return value as Record<string, unknown>;
 }
 
 function matchingTransaction(value: unknown, draft: DeliveryBundle): Record<string, unknown> {
-  const record = fields(value);
+  const record = fields(value, "queue");
   const message = Object.fromEntries(safeTxFieldNames.map((name) => [name, record[name]]));
   for (const key of ["to", "gasToken", "refundReceiver"]) {
     if (message[key] === null) message[key] = zeroAddress;
@@ -52,7 +52,7 @@ function matchingTransaction(value: unknown, draft: DeliveryBundle): Record<stri
   const envelope = {
     chainId: uint(record.chainId, "queue.chainId"),
     safe: address(record.safe, "queue.safe"),
-    tx: parseSafeTxFields(message),
+    tx: parseSafeTxFields(message, "queue"),
   };
   if (word(record.safeTxHash, "queue.safeTxHash") !== draft.safeTxHash ||
       safeTxHashes(envelope).safeTxHash !== draft.safeTxHash) {
@@ -61,8 +61,8 @@ function matchingTransaction(value: unknown, draft: DeliveryBundle): Record<stri
   return record;
 }
 
-async function checkedSignature(value: unknown, digest: Hex, owner: Address): Promise<Hex> {
-  const signature = bytesHex(value, "signature");
+async function checkedSignature(value: unknown, at: string, digest: Hex, owner: Address): Promise<Hex> {
+  const signature = bytesHex(value, at);
   const v = Number.parseInt(signature.slice(-2), 16);
   if (signature.length !== 132 || ![27, 28, 31, 32].includes(v)) {
     throw new Error(`expected a portable EOA signature from ${owner}`);
@@ -92,17 +92,20 @@ async function sign(draft: DeliveryBundle, signer: SafeQueueSigner, owner: Addre
     primaryType: "SafeTx",
     message: { ...draft.evidence.signedSafeTx.safeTx },
   });
-  return checkedSignature(signature, draft.safeTxHash, owner);
+  return checkedSignature(signature, "signature", draft.safeTxHash, owner);
 }
 
-function confirmations(value: unknown): Map<Address, unknown> {
-  const out = new Map<Address, unknown>();
-  for (const item of array(value, "queue.confirmations")) {
-    const row = fields(item);
-    const owner = address(row.owner, "confirmation.owner");
+type Confirmation = { signature: unknown; at: string };
+
+/** Signatures are read only when used, so a malformed one from an owner not asked for is not refused. */
+function confirmations(value: unknown, at: string): Map<Address, Confirmation> {
+  const out = new Map<Address, Confirmation>();
+  array(value, at, (item, at) => {
+    const row = fields(item, at);
+    const owner = address(row.owner, `${at}.owner`);
     if (out.has(owner)) throw new Error(`duplicate confirmation for ${owner}`);
-    out.set(owner, row.signature);
-  }
+    out.set(owner, { signature: row.signature, at: `${at}.signature` });
+  });
   return out;
 }
 
@@ -150,7 +153,8 @@ export class SafeQueue {
       signatures: [signature],
       originName: "Crossecute",
     }), draft);
-    if (bytesHex(confirmations(result.confirmations).get(owner), "proposer confirmation") !== signature) {
+    const recorded = confirmations(result.confirmations, "queue.confirmations").get(owner);
+    if (recorded === undefined || bytesHex(recorded.signature, recorded.at) !== signature) {
       throw new Error("Safe Queue did not record the proposal signature as an owner confirmation");
     }
     return draft.safeTxHash;
@@ -161,10 +165,11 @@ export class SafeQueue {
     const owner = address(signer.address, "signer.address");
     const transaction = await this.getTransaction(draft);
     if (transaction.txHash !== null) throw new Error("Safe Queue transaction has already executed");
-    if (confirmations(transaction.confirmations ?? []).has(owner)) throw new Error(`${owner} has already confirmed`);
+    if (confirmations(transaction.confirmations ?? [], "queue.confirmations").has(owner)) throw new Error(`${owner} has already confirmed`);
     const signature = await sign(draft, signer, owner);
-    const result = confirmations(await this.request(`/${draft.safeTxHash}/signatures`, { signatures: [signature] }));
-    if (bytesHex(result.get(owner), "owner confirmation") !== signature) {
+    // The signatures endpoint returns the confirmation list itself, so its rows are at queue[i].
+    const returned = confirmations(await this.request(`/${draft.safeTxHash}/signatures`, { signatures: [signature] }), "queue").get(owner);
+    if (returned === undefined || bytesHex(returned.signature, returned.at) !== signature) {
       throw new Error("Safe Queue returned a different confirmation signature");
     }
     return draft.safeTxHash;
@@ -179,10 +184,11 @@ export class SafeQueue {
       throw new Error("provide a non-empty set of distinct destination quorum owners");
     }
     const transaction = await this.getTransaction(draft);
-    const available = confirmations(transaction.confirmations ?? []);
+    const available = confirmations(transaction.confirmations ?? [], "queue.confirmations");
     const signatures = await Promise.all(sorted.map((owner) => {
-      if (!available.has(owner)) throw new Error(`missing confirmation for ${owner}`);
-      return checkedSignature(available.get(owner), draft.safeTxHash, owner);
+      const confirmation = available.get(owner);
+      if (confirmation === undefined) throw new Error(`missing confirmation for ${owner}`);
+      return checkedSignature(confirmation.signature, confirmation.at, draft.safeTxHash, owner);
     }));
     return buildDeliveryBundle({
       envelope: { safe: draft.safe, chainId: draft.homeChainId, tx: draft.evidence.signedSafeTx.safeTx },

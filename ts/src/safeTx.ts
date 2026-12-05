@@ -1,6 +1,7 @@
-import { type Address, type Hex, concat, encodeFunctionData, getAddress, hashDomain, hashStruct, hashTypedData, numberToHex, padHex } from "viem";
+import { type Address, type Hex, concat, encodeFunctionData, hashDomain, hashStruct, hashTypedData, numberToHex, padHex } from "viem";
 import { type Plan, requirePlan } from "./plan.js";
-import { bytesHex, uint, word } from "./json.js";
+import { type Codec, field, mapped, table } from "./codec.js";
+import { address, uint, word } from "./json.js";
 import { multiSendAbi } from "./safeAbi.js";
 
 /** Safe's EIP-712 `SafeTx`. */
@@ -70,35 +71,44 @@ export function parseSafeTxTypedData(json: string): SafeTxEnvelope {
   if (domainKeys !== "chainId,verifyingContract") throw new Error("domain must hold exactly chainId and verifyingContract");
   return {
     chainId: uint(raw.domain.chainId, "domain.chainId"),
-    safe: getAddress(raw.domain.verifyingContract),
-    tx: parseSafeTxFields(raw.message ?? {}),
+    safe: address(raw.domain.verifyingContract, "domain.verifyingContract"),
+    tx: parseSafeTxFields(raw.message, "message"),
   };
 }
 
 export const safeTxFieldNames: readonly string[] = safeTxTypes.SafeTx.map((f) => f.name);
 
+const operation: Codec<0 | 1> = mapped(
+  field.uint,
+  (n, at) => {
+    if (n > 1n) throw new Error(`${at}: not 0 or 1`);
+    return Number(n) as 0 | 1;
+  },
+  (op) => BigInt(op),
+);
+
+/** Keys in `safeTxTypes.SafeTx` order, which is the order `serializeSafeTxFields` writes. */
+const safeTxCodec: Codec<SafeTx> = table({
+  to: field.checksummed,
+  value: field.uint,
+  data: field.lowerBytes,
+  operation,
+  safeTxGas: field.uint,
+  baseGas: field.uint,
+  gasPrice: field.uint,
+  gasToken: field.checksummed,
+  refundReceiver: field.checksummed,
+  nonce: field.uint,
+} satisfies Record<keyof SafeTx, Codec<unknown>>);
+
 /** The ten `SafeTx` fields as JSON strings: decimal integers, checksummed addresses, lowercase hex data. */
 export function serializeSafeTxFields(tx: SafeTx): Record<string, string> {
-  return Object.fromEntries(safeTxTypes.SafeTx.map(({ name }) => [name, String(tx[name])]));
+  return safeTxCodec.write(tx, "safeTx") as Record<string, string>;
 }
 
-/** Inverse of `serializeSafeTxFields`, refusing any other field set or encoding. */
-export function parseSafeTxFields(m: Record<string, unknown>): SafeTx {
-  if (Object.keys(m).sort().join() !== [...safeTxFieldNames].sort().join()) throw new Error("message fields are not SafeTx's");
-  const operation = uint(m.operation, "operation");
-  if (operation > 1n) throw new Error("operation is not 0 or 1");
-  return {
-    to: getAddress(m.to as string),
-    value: uint(m.value, "value"),
-    data: bytesHex(m.data, "data"),
-    operation: Number(operation) as 0 | 1,
-    safeTxGas: uint(m.safeTxGas, "safeTxGas"),
-    baseGas: uint(m.baseGas, "baseGas"),
-    gasPrice: uint(m.gasPrice, "gasPrice"),
-    gasToken: getAddress(m.gasToken as string),
-    refundReceiver: getAddress(m.refundReceiver as string),
-    nonce: uint(m.nonce, "nonce"),
-  };
+/** Inverse of `serializeSafeTxFields`, refusing any other field set or encoding; `at` is the object's path in errors. */
+export function parseSafeTxFields(m: unknown, at = "message"): SafeTx {
+  return safeTxCodec.read(m, at);
 }
 
 /** The domain hash, message hash and `safeTxHash` a signer's device shows. */

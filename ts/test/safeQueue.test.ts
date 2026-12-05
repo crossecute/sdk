@@ -121,6 +121,13 @@ describe("signed dispatch through Safe Queue", () => {
     expect(owner.acknowledge).not.toHaveBeenCalled();
   });
 
+  it("names a malformed returned SafeTx field by its path", async () => {
+    const input = draft();
+    const { record } = mockQueue(input);
+    Object.assign(record, { gasToken: "0x12" });
+    await expect(queue.confirm(input, signer(bob))).rejects.toThrow("queue.gasToken: not an address");
+  });
+
   it("rejects missing, duplicate and nonportable confirmations at export", async () => {
     const input = draft();
     const { record } = mockQueue(input);
@@ -132,13 +139,26 @@ describe("signed dispatch through Safe Queue", () => {
     await expect(queue.exportBundle(input, [alice.address])).rejects.toThrow("duplicate confirmation");
   });
 
+  it("names a malformed confirmation field by its path", async () => {
+    const input = draft();
+    const { record } = mockQueue(input);
+    (record.confirmations as unknown[]).push(5);
+    await expect(queue.exportBundle(input, [alice.address])).rejects.toThrow("queue.confirmations[0]: not an object");
+    record.confirmations[0] = { owner: "0x12" as Address, signature: "0x" };
+    await expect(queue.exportBundle(input, [alice.address])).rejects.toThrow("queue.confirmations[0].owner: not an address");
+    record.confirmations[0] = { owner: bob.address, signature: "0x" };
+    record.confirmations.push({ owner: alice.address, signature: "0x123" as Hex });
+    await expect(queue.exportBundle(input, [alice.address])).rejects.toThrow("queue.confirmations[1].signature: not complete hex bytes");
+  });
+
   it("preserves the Safe recovery byte for an eth_sign confirmation", async () => {
     const input = draft();
     const { record } = mockQueue(input);
     const signature = await alice.signMessage({ message: { raw: input.safeTxHash } });
     const v = Number.parseInt(signature.slice(-2), 16);
     const packed = concatHex([signature.slice(0, -2) as Hex, toHex(v + 4)]);
-    record.confirmations.push({ owner: alice.address, signature: packed });
+    // A malformed signature from an owner not exported is not read.
+    record.confirmations.push({ owner: bob.address, signature: "0xzz" as Hex }, { owner: alice.address, signature: packed });
     const bundle = await queue.exportBundle(input, [alice.address]);
     expect(bundle.evidence.signedSafeTx.signatures).toBe(packed);
   });

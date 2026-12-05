@@ -1,5 +1,5 @@
 import { type Address, type Hex, decodeFunctionData } from "viem";
-import { type SafeTx, type SafeTxEnvelope, parseSafeTxFields, safeTxFieldNames, safeTxHashes, serializeSafeTxFields } from "./safeTx.js";
+import { type SafeTx, type SafeTxEnvelope, parseSafeTxFields, safeTxHashes, serializeSafeTxFields } from "./safeTx.js";
 import {
   type NestedSafeApproval, type SafeTxEvidence, requireSignedDispatchRange, registerRootCalldata, relayLeafCalldata, sendMessageCalldataSigned,
   submitLeafCalldata, submitMessageCalldata,
@@ -7,7 +7,6 @@ import {
 import { signedTransmitterAbi } from "./signedAbi.js";
 import { type MerklePackage, merklePackageFromJsonObject, merklePackageToJsonObject, requireMerklePackage } from "./merkle.js";
 import { type Codec, constant, field, list, mapped, nullable, table } from "./codec.js";
-import { object } from "./json.js";
 
 /** Version of the exported delivery bundle layout. */
 export const DELIVERY_BUNDLE_VERSION = 1;
@@ -110,7 +109,7 @@ export function submitMessageFromBundle(bundle: DeliveryBundle): Hex {
 }
 
 const signedSafeTx = table({
-  safeTx: { read: (v, at) => parseSafeTxFields(object(v, safeTxFieldNames, at)), write: serializeSafeTxFields } as Codec<SafeTx>,
+  safeTx: { read: parseSafeTxFields, write: serializeSafeTxFields } as Codec<SafeTx>,
   signatures: field.bytes,
 });
 
