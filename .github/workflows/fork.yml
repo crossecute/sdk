@@ -79,3 +79,16 @@ jobs:
       # Fails if the fork run rewrote or added a Safe vector, which means a live hash moved away from
       # what the TypeScript tests check.
       - run: test -z "$(git status --porcelain vectors/)" || { git status --porcelain vectors/; exit 1; }
+
+      # The usage guide's walkthrough (docs/usage.md, "Try it on local forks"), on anvil forks of
+      # these RPCs at their latest blocks, reusing the protocol build above.
+      - name: Run the local walkthrough
+        run: |
+          pnpm run build
+          scripts/local-stack.sh bash -c 'set -e
+            forge script script/Example.s.sol:Example --fork-url "$MAINNET_RPC_URL"
+            node dist/cli.js check out/example-plan.json out/example-safe-tx.json'
+        env:
+          RPC_URL_ETHEREUM: ${{ vars.PROVIDER_FORK_ETH_RPC_URL }}
+          RPC_URL_BASE: ${{ vars.PROVIDER_FORK_BASE_RPC_URL }}
+          RPC_URL_ARBITRUM: ${{ vars.PROVIDER_FORK_ARBITRUM_RPC_URL }}

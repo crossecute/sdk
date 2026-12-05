@@ -17,12 +17,12 @@ interface IOwnable {
 contract Example is CrossecuteScript {
     function run() external {
         _useHome(vm.envAddress("CROSSECUTE_REGISTRY"), vm.envAddress("CROSSECUTE_TRANSMITTER"));
-        uint256 optimism = _useDestination(vm.envString("OPTIMISM_RPC_URL"));
         uint256 base = _useDestination(vm.envString("BASE_RPC_URL"));
+        uint256 arbitrum = _useDestination(vm.envString("ARBITRUM_RPC_URL"));
 
         address newOwner = vm.envAddress("NEW_OWNER");
-        _add(optimism, _transfer(vm.envAddress("OPTIMISM_TARGET"), newOwner), new bytes[](0));
         _add(base, _transfer(vm.envAddress("BASE_TARGET"), newOwner), new bytes[](0));
+        _add(arbitrum, _transfer(vm.envAddress("ARBITRUM_TARGET"), newOwner), new bytes[](0));
 
         Plan memory plan = _plan();
         _writePlan(plan, "out/example-plan.json");
