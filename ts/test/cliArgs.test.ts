@@ -88,4 +88,21 @@ describe("crossecute argument parsing", () => {
     await usageError(["archive", "sync", "config.json", "--offline"]);
     await usageError(["archive", "verify", "config.json", "--max-lag", "1"]);
   });
+
+  it("refuses malformed authority arguments before reading the config", async () => {
+    const config = "missing-config.json";
+    for (const args of [
+      [], ["plan"], ["nope", config], ["toString", config], ["plan", config, "extra"], ["plan", config, "--propose"],
+      ["plan", config, "--queue"], ["plan", config, "--save", "dir"], ["confirm", config], ["confirm", config, OWNER, "--propose", OWNER],
+      ["prepare", config], ["prepare", config, "sigs.json", "--queue"], ["prepare", config, "--queue", "--queue"],
+      ["prepare", config, "sigs.json", "--propose", OWNER], ["resend", config, "0x01"], ["resend", config, "0x01", "dir", "sigs.json", "extra"],
+      ["resend", config, "0x01", "dir", "--save", "dir"],
+    ]) await usageError(["authority", ...args]);
+  });
+
+  it("checks for a terminal before an authority proposal or confirmation reads anything", async () => {
+    for (const args of [["plan", "missing-config.json", "--propose", OWNER], ["confirm", "missing-config.json", OWNER]]) {
+      expect((await runCli(["authority", ...args])).stderr, args.join(" ")).toBe("signing requires an interactive terminal");
+    }
+  });
 });

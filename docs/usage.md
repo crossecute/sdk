@@ -344,12 +344,13 @@ SDK's MultiSendCallOnly table, and the TypeScript tests check their copies again
 TypeScript tests also read files the Foundry tests write under `out/`, so run `forge test`
 first.
 
-`ts/test/archiveNode.test.ts` runs the archive commands against a local `anvil` node. It needs
+`ts/test/archiveNode.test.ts` and `ts/test/authorityNode.test.ts` run the archive and authority commands
+against a local `anvil` node. They need
 `anvil` on `PATH` and the pinned protocol release built in `./protocol` as for the fork suite, but
 only the guard's `forge build --skip test --skip script`, not the `npm` step, and a `forge build` of
-this project for `test/NodeStubs.sol`. Without them its tests are skipped. With
+this project for `test/NodeStubs.sol`. Without them their tests are skipped. With
 `CROSSECUTE_REQUIRE_NODE` set they fail, naming what is missing, as the `archive-node` job in
-`.github/workflows/test.yml` does. `CROSSECUTE_PROTOCOL` names another checkout. The test refuses a checkout that is not at
+`.github/workflows/test.yml` does. `CROSSECUTE_PROTOCOL` names another checkout. The tests refuse a checkout that is not at
 `REVISION` or whose build no longer matches its sources. See
 [Test the archive against a local node](#test-the-archive-against-a-local-node).
 
@@ -455,6 +456,89 @@ call. Submit the returned transaction to the configured Multicall3, which stages
 witness and executes the Safe in one transaction. The Safe UI can collect signatures.
 Execution must use the staged call because the witness exists only inside that transaction.
 
+#### Prepare an authority update from the command line
+
+`crossecute authority` runs the same steps from a config file. Set the named RPC environment
+variable and provide your own Safe, graph and addresses:
+
+```json
+{
+  "rpcEnv": "MAINNET_RPC_URL",
+  "chainId": "1",
+  "safe": "0x0000000000000000000000000000000000000002",
+  "nonce": "42",
+  "guardFromBlock": "21000000",
+  "multicall": "0xcA11bde05977b3631167028862bE2a173976CA11",
+  "newGraph": { "nodes": [{ "position": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "record": { "safe": "0x0000000000000000000000000000000000000002", "threshold": "2", "owners": [
+      { "owner": "0x0000000000000000000000000000000000000003", "kind": "0" },
+      { "owner": "0x0000000000000000000000000000000000000004", "kind": "0" } ] } }] },
+  "action": { "kind": "ownership", "multiSend": "0xA83c336B20401Af773B6219BA5027174338D1836",
+    "mutations": ["0x694e80c30000000000000000000000000000000000000000000000000000000000000002"] }
+}
+```
+
+`action` is `{"kind": "activate"}`, `{"kind": "select"}` or the ownership form above, with the
+guard's pinned MultiSendCallOnly and the ordered owner mutations' calldata. `newGraph` uses the
+`AuthorityGraph` layout of the scaffold input, with decimal strings for the threshold and each owner's
+kind. The guard is the Safe's installed transaction guard. An optional `logRange` bounds each log query.
+
+```bash
+crossecute authority plan update.json > safe-tx.json
+crossecute authority plan update.json --propose "$OWNER_A"
+crossecute authority confirm update.json "$OWNER_B"
+crossecute authority prepare update.json signatures.json --save /persistent/authority
+crossecute authority prepare update.json --queue --save /persistent/authority
+crossecute authority resend update.json "$UPDATE_HEAD" /persistent/authority [signatures.json]
+```
+
+`plan` reads the chain at its latest block, runs `planAuthorityProposal`, prints the facts a signer
+checks to stderr and the Safe typed data to stdout. With `--propose <owner>`, it instead shows those
+facts and the notice below, asks for `I AGREE`, signs with the owner's Ledger through `cast` and
+proposes the transaction to Safe Queue. `confirm` plans again and adds that owner's confirmation the
+same way, after checking that the queued transaction is the one it planned. Signing needs an
+interactive terminal. The notice is `authorityUpdateNotice`: signatures that meet a receiver's quorum
+let anyone submit the update to every receiver that still selects its predecessor, before the source
+transaction executes, and cancelling or replacing the source transaction does not revoke them.
+
+`prepare` plans the config again and refuses unless the result is the transaction that was signed,
+so a Safe whose selection moved since signing needs a new plan and new signatures. It then calls
+`prepareAuthorityExecution` and prints `{"target", "value", "data"}` for the config's Multicall3. With
+`--save <directory>` the submission is saved first, as in the next section, and an activation, which
+has none, prints that nothing was saved. None of the commands sends a transaction.
+
+The signatures come from a file or, with `--queue`, from Safe Queue. The file holds the portable
+evidence the guard publishes:
+
+```json
+{
+  "version": "1",
+  "safeTxHash": "0x…",
+  "signatures": "0x…",
+  "nestedApprovals": [{ "childSafe": "0x…", "messageHash": "0x…",
+    "approval": { "safeTx": { "to": "0x…", "value": "0", "…": "the ten SafeTx fields" }, "signatures": "0x…" } }],
+  "liveSignatures": "0x…"
+}
+```
+
+`signatures` is the packed Safe signature blob and `nestedApprovals` the cached approvals of nested
+Safe owners, as `prepareAuthorityExecution` takes them. `liveSignatures` is optional and is used only
+when the live Safe rejects `signatures`; without it, `prepare` stops with that error.
+`serializeAuthoritySignatures` and `parseAuthoritySignatures` write and read the file. `--queue` reads
+the transaction's confirmations, keeps the EOA owners of the record the guard checks (the selected
+graph's root, or the new graph's root for an activation), and packs the lowest-addressed of them up to
+its threshold. A quorum that needs a nested Safe owner cannot come from Safe Queue alone: write a
+signatures file for it.
+
+`resend` loads the saved submission for `<update-head>` from `<directory>` and prepares it again with
+`rebuildAuthorityProposal` and its saved portable signatures. It reads the chain, Safe, guard history
+and Multicall3 from the config and ignores the config's nonce, graph and action. A signatures file
+given to `resend` supplies only `liveSignatures`.
+
+The library calls behind the commands are `planFromConfig`, `prepareFromConfig`, `resendFromConfig`
+and `queueAuthoritySignatures`, and on `SafeQueue`, `proposeAuthority`, `confirmAuthority`,
+`confirmedOwners` and `exportSignatures`.
+
 #### Save a submission before sending
 
 `prepareAuthorityExecution` takes an optional `saveSubmission` callback. After the signature checks
@@ -511,7 +595,7 @@ canonical encoding, the signed transaction hashing to the head, a recognized upd
 hashes to the signed authority hash. `loadAuthoritySubmission` also refuses a file that names another
 chain, guard or head, or whose text differs from its digest. The digest detects damage and does not show that
 the signatures are valid. The file holds signatures that destinations accept without expiry, so store it as carefully as the
-signatures themselves; it is written with the process's default file mode. No `crossecute` command saves a submission. `archive sync` recovers
+signatures themselves; it is written with the process's default file mode. `crossecute authority prepare --save` saves one. `archive sync` recovers
 only transactions that executed, and a saved file is the copy to keep when one fails or never lands.
 
 A parent Safe keeps each child at the position the parent selected. `staleAuthorityChildren`

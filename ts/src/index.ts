@@ -2,6 +2,7 @@ export * from "./archive.js";
 export * from "./archiveConfig.js";
 export * from "./archiveSource.js";
 export * from "./archiveSync.js";
+export * from "./authorityConfig.js";
 export * from "./authorityProposal.js";
 export * from "./authorityRelay.js";
 export * from "./authoritySource.js";

@@ -20,7 +20,7 @@ const ownerKind: Codec<0 | 1> = {
   write: (v) => v.toString(),
 };
 
-const authorityGraph: Codec<AuthorityGraph> = table({
+export const authorityGraph: Codec<AuthorityGraph> = table({
   nodes: list(table({
     record: table({
       safe: field.checksummed, threshold: field.uint, owners: list(table({ owner: field.checksummed, kind: ownerKind })),

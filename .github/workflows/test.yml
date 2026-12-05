@@ -90,8 +90,8 @@ jobs:
       # in the disposable checkout, and compiles the guard project's via-IR sources it imports.
       - run: python3 scripts/evidence-vectors.py --check protocol
 
-  # Runs ts/test/archiveNode.test.ts, which replays a signed-mode history on a local anvil node with the guard and Safe
-  # 1.5.0 built from the pinned protocol revision. The test job skips it, having no protocol checkout; here a missing
+  # Runs ts/test/archiveNode.test.ts and ts/test/authorityNode.test.ts, which replay a signed-mode history on a local
+  # anvil node with the guard and Safe 1.5.0 built from the pinned protocol revision. The test job skips it, having no protocol checkout; here a missing
   # prerequisite fails it.
   archive-node:
     runs-on: ubuntu-latest
@@ -130,7 +130,7 @@ jobs:
       # test/NodeStubs.sol, whose artifacts the test reads from out/.
       - run: forge build
 
-      - run: pnpm exec vitest run ts/test/archiveNode.test.ts
+      - run: pnpm exec vitest run ts/test/archiveNode.test.ts ts/test/authorityNode.test.ts
         env:
           CROSSECUTE_REQUIRE_NODE: "1"
 
