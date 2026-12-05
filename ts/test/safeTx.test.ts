@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import type { Address, Hex } from "viem";
 import { parsePlan } from "../src/plan.js";
 import {
   requireSafeTx, multiSendCallOnly, parseSafeTxTypedData, safeTxFieldNames, safeTxHashes, serializeSafeTxFields,
@@ -89,6 +90,18 @@ describe("Safe transaction typed data", () => {
 
   it("writes the message fields in SafeTx type order", () => {
     expect(Object.keys(serializeSafeTxFields(parseSafeTxTypedData(envelopeJson).tx))).toEqual(safeTxFieldNames);
+  });
+
+  it("writes addresses checksummed and data lowercase whatever their case in memory", () => {
+    const refund: Address = "0x40A2aCCbd92BCA938b02010E17A5b8929b49130D";
+    const tx = { ...parseSafeTxTypedData(envelopeJson).tx, gasToken: refund, refundReceiver: refund };
+    const lower = (a: Address) => a.toLowerCase() as Address;
+    const loose = {
+      ...tx, to: lower(tx.to), gasToken: lower(refund), refundReceiver: lower(refund), data: `0x${tx.data.slice(2).toUpperCase()}` as Hex,
+    };
+    expect(loose.to).not.toBe(tx.to);
+    expect(serializeSafeTxFields(loose)).toMatchObject({ to: tx.to, data: tx.data.toLowerCase(), gasToken: refund, refundReceiver: refund });
+    expect(serializeSafeTxFields(loose)).toEqual(serializeSafeTxFields(tx));
   });
 
   it("repeats the Solidity MultiSendCallOnly table", () => {

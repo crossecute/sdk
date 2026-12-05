@@ -89,15 +89,15 @@ const operation: Codec<0 | 1> = mapped(
 
 /** Keys in `safeTxTypes.SafeTx` order, which is the order `serializeSafeTxFields` writes. */
 const safeTxCodec: Codec<SafeTx> = table({
-  to: field.address,
+  to: field.checksummed,
   value: field.uint,
-  data: field.bytes,
+  data: field.lowerBytes,
   operation,
   safeTxGas: field.uint,
   baseGas: field.uint,
   gasPrice: field.uint,
-  gasToken: field.address,
-  refundReceiver: field.address,
+  gasToken: field.checksummed,
+  refundReceiver: field.checksummed,
   nonce: field.uint,
 } satisfies Record<keyof SafeTx, Codec<unknown>>);
 
