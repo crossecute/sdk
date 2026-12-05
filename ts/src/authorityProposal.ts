@@ -89,7 +89,7 @@ export type AuthorityProposal = {
   childUpdates: readonly ChildUpdate[];
 };
 
-type AuthorityAction =
+export type AuthorityAction =
   | { kind: "activate" }
   | { kind: "select" }
   | { kind: "ownership"; multiSend: Address; mutations: readonly Hex[] };

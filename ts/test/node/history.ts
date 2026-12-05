@@ -13,9 +13,9 @@ import { type Node } from "./anvil.js";
 import { releaseContract, stubContract } from "./release.js";
 
 /** Anvil's first account, which pays for every transaction. */
-const PAYER = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+export const PAYER = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 /** Owner keys. Distinct and unremarkable: only their addresses matter. */
-const OWNER_KEYS = {
+export const OWNER_KEYS = {
   c1: "0x0000000000000000000000000000000000000000000000000000000000000c01",
   c2: "0x0000000000000000000000000000000000000000000000000000000000000c02",
   c3: "0x0000000000000000000000000000000000000000000000000000000000000c03",
@@ -292,7 +292,7 @@ export async function replayHistory(node: Node): Promise<History> {
   }
 
   return {
-    chainId, rpc: pub, guard, guardFromBlock, safe: p, child: c, transmitter, receiver, root, leaves, leafHashes,
+    chainId, rpc: pub, guard, guardFromBlock, multicall, multiSend, safe: p, child: c, transmitter, receiver, root, leaves, leafHashes,
     registrationDigest, messageHash,
     graphs: { v0: activation, v1: adoption },
     approvals: { atRegistration: approvalAtRegistration, now: approvalNow },
@@ -312,6 +312,9 @@ export type History = {
   guard: Address;
   /** The block the guard was deployed in, before its first log. */
   guardFromBlock: bigint;
+  /** The `aggregate3` executor authority updates run through, and the guard's pinned MultiSendCallOnly. */
+  multicall: Address;
+  multiSend: Address;
   /** Safe `p` and its owner `c`. */
   safe: Address;
   child: Address;

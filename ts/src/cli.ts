@@ -10,13 +10,17 @@ import { createPublicClient, formatEther, http } from "viem";
 import {
   catchUpFromConfig, leafFromConfig, parseArchiveConfig, statusFromConfig, syncFromConfig, verifyFromConfig, witnessFromConfig,
 } from "./archiveConfig.js";
+import {
+  type AuthoritySignatures, describeAuthorityProposal, parseAuthoritySignatures, planFromConfig, prepareFromConfig, resendFromConfig,
+  serializeCall,
+} from "./authorityConfig.js";
 import { parseDeliveryBundle, serializeDeliveryBundle } from "./bundle.js";
 import { parseProducerPin } from "./forgeAttest.js";
 import { attestPinned } from "./forgeAttestRunner.js";
 import { address, bytesHex, uint, word } from "./json.js";
 import { requirePlan, parsePlan } from "./plan.js";
-import { SafeQueue, type SafeQueueSigner } from "./safeQueue.js";
-import { requireSafeTx, parseSafeTxTypedData, safeTxHashes, serializeSafeTxFields } from "./safeTx.js";
+import { SafeQueue, type SafeQueueSigner, type SafeTxSigner } from "./safeQueue.js";
+import { requireSafeTx, parseSafeTxTypedData, safeTxHashes, serializeSafeTxFields, serializeSafeTxTypedData } from "./safeTx.js";
 import { scaffoldFromConfig } from "./scaffoldConfig.js";
 
 const usage = `usage: crossecute check <plan.json> [safe-tx.json [--safe-tx-hash <hash>]]
@@ -29,6 +33,10 @@ const usage = `usage: crossecute check <plan.json> [safe-tx.json [--safe-tx-hash
        crossecute archive witness <config.json> <safe> [--offline]
        crossecute archive catch-up <config.json> <safe> <from-head> [<to-head>] [--offline]
        crossecute archive leaf <config.json> <transmitter> <root> <leaf-hash> <receiver-rpc-env> <receiver> [--offline]
+       crossecute authority plan <config.json> [--propose <owner>]
+       crossecute authority confirm <config.json> <owner>
+       crossecute authority prepare <config.json> (<signatures.json> | --queue) [--save <directory>]
+       crossecute authority resend <config.json> <update-head> <directory> [<signatures.json>]
 
 check verifies a plain-mode plan and prints the Safe transaction hashes. With --safe-tx-hash it also
 fails unless the transaction hashes to that value, such as a claim's attested expected_safe_tx_hash.
@@ -50,6 +58,14 @@ catch-up and leaf print JSON recovered from the archive and checked against the 
 nothing. With --offline they read the archive alone, without the source chain, and say so in their output:
 the result is not checked for currency, and leaf then reads only the receiver and returns only the direct
 submission.
+
+authority plan reads the source chain at its latest block and prints the Safe typed data of the config's
+authority update; with --propose it also signs it with a Ledger and proposes it to Safe Queue. confirm plans
+again and adds a Ledger confirmation. prepare plans again, refuses unless the signatures sign that
+transaction, checks them on the live Safe and simulates the staged execution, then prints the transaction
+for the config's Multicall3. --queue reads EOA confirmations from Safe Queue instead of a file. With --save
+it first saves the submission into <directory>. resend prepares a saved submission again. None of them
+sends a transaction.
 
 Set SAFE_API_KEY to authenticate requests to Safe Queue.`;
 
@@ -89,6 +105,22 @@ function parseFlags(args: string[], valued: string[] = [], bare: string[] = []) 
 
 const readDraft = (path: string) => parseDeliveryBundle(readFileSync(path, "utf8"));
 
+function requireTerminal(): void {
+  if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error("signing requires an interactive terminal");
+}
+
+/** Prints `lines` and `notice` to stderr and returns whether the signer typed I AGREE. */
+async function agree(lines: string[], notice: string): Promise<boolean> {
+  const prompt = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    for (const line of lines) console.error(line);
+    console.error(`\n${notice}\n`);
+    return await prompt.question("Type I AGREE to continue with signing: ") === "I AGREE";
+  } finally {
+    prompt.close();
+  }
+}
+
 async function signedExport(args: string[]): Promise<void> {
   const [draftPath, ...owners] = parseFlags(args).positionals;
   if (!owners.length) throw new Error(usage);
@@ -108,24 +140,16 @@ async function signedSign(action: "propose" | "confirm", args: string[]): Promis
     attest = { producer, run: () => attestPinned(config, producer) };
   }
   const draft = readDraft(draftPath);
-  if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error("signing requires an interactive terminal");
+  requireTerminal();
   const signer: SafeQueueSigner = {
     address: address(owner, "owner"),
     attest,
-    async acknowledge(notice, verifiedDraft, producer) {
-      const prompt = createInterface({ input: process.stdin, output: process.stderr });
-      try {
-        console.error(`Safe ${verifiedDraft.safe} on chain ${verifiedDraft.homeChainId}`);
-        console.error(`Safe transaction ${verifiedDraft.safeTxHash}`);
-        console.error(producer
-          ? `Forge Attest reproduced it from ${producer.repo} at ${producer.commit}`
-          : "Not attested: signing with --no-attest");
-        console.error(`Review the destination calls in ${draftPath} before signing.\n\n${notice}\n`);
-        return await prompt.question("Type I AGREE to continue with signing: ") === "I AGREE";
-      } finally {
-        prompt.close();
-      }
-    },
+    acknowledge: (notice, verifiedDraft, producer) => agree([
+      `Safe ${verifiedDraft.safe} on chain ${verifiedDraft.homeChainId}`,
+      `Safe transaction ${verifiedDraft.safeTxHash}`,
+      producer ? `Forge Attest reproduced it from ${producer.repo} at ${producer.commit}` : "Not attested: signing with --no-attest",
+      `Review the destination calls in ${draftPath} before signing.`,
+    ], notice),
     signTypedData: signWithLedger,
   };
   const queue = new SafeQueue({ apiKey: process.env.SAFE_API_KEY });
@@ -207,6 +231,48 @@ async function archive(args: string[]): Promise<void> {
   }
 }
 
+const readSignatures = (path: string): { signatures: AuthoritySignatures; at: string } =>
+  ({ signatures: parseAuthoritySignatures(readFileSync(path, "utf8")), at: path });
+
+async function authority(args: string[]): Promise<void> {
+  const { positionals: [action, configPath, ...rest], values, present } = parseFlags(args, ["--propose", "--save"], ["--queue"]);
+  const propose = values.get("--propose"), save = values.get("--save"), queued = present.has("--queue");
+  const arity: Record<string, boolean> = {
+    plan: !rest.length, confirm: rest.length === 1, prepare: rest.length === (queued ? 0 : 1), resend: rest.length === 2 || rest.length === 3,
+  };
+  if (!configPath || !Object.hasOwn(arity, action) || !arity[action] || (propose !== undefined && action !== "plan") ||
+      ((save !== undefined || queued) && action !== "prepare")) {
+    throw new Error(usage);
+  }
+  const signerAddress = action === "plan" ? propose : action === "confirm" ? rest[0] : undefined;
+  if (signerAddress !== undefined) requireTerminal();
+  const config = readConfig(configPath);
+  const queue = () => new SafeQueue({ apiKey: process.env.SAFE_API_KEY });
+  if (action === "plan" || action === "confirm") {
+    const { proposal, source, config: parsed } = await planFromConfig(config, rpcFor);
+    const facts = describeAuthorityProposal(proposal, parsed.action.kind, source.blockNumber);
+    if (signerAddress === undefined) {
+      for (const line of facts) console.error(line);
+      console.log(serializeSafeTxTypedData(proposal.envelope).trimEnd());
+      return;
+    }
+    const signer: SafeTxSigner = {
+      address: address(signerAddress, "owner"),
+      acknowledge: (notice) => agree([...facts, `Review the new graph in ${configPath} before signing.`], notice),
+      signTypedData: signWithLedger,
+    };
+    console.log(action === "plan"
+      ? await queue().proposeAuthority(proposal.envelope, signer)
+      : await queue().confirmAuthority(proposal.envelope, signer));
+  } else if (action === "prepare") {
+    const from = queued ? { queue: queue() } : readSignatures(rest[0]);
+    console.log(serializeCall(await prepareFromConfig(config, from, rpcFor, { save })));
+  } else {
+    const [updateHead, directory, livePath] = rest;
+    console.log(serializeCall(await resendFromConfig(config, updateHead, directory, livePath === undefined ? undefined : readSignatures(livePath), rpcFor)));
+  }
+}
+
 const commands: Record<string, (args: string[]) => void | Promise<void>> = {
   check,
   "signed-propose": (args) => signedSign("propose", args),
@@ -214,6 +280,7 @@ const commands: Record<string, (args: string[]) => void | Promise<void>> = {
   "signed-export": signedExport,
   scaffold,
   archive,
+  authority,
 };
 
 async function main([command, ...args]: string[]): Promise<void> {

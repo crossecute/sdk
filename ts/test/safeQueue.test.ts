@@ -5,7 +5,7 @@ import { type Address, type Hex, concatHex, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
-  type SafeQueueSigner, buildDeliveryBundle, buildMerklePackage, encodeEvm, parseDeliveryBundle,
+  type DeliveryBundle, type SafeQueueSigner, type SafeTxEnvelope, type SafeTxSigner, authorityUpdateNotice, buildDeliveryBundle, buildMerklePackage, encodeEvm, parseDeliveryBundle,
   parseProducerPin, registerRootCalldata, requireConfigProducer, SafeQueue, safeTxHashes, serializeDeliveryBundle, serializeSafeTxFields, signedDispatchNotice,
   signedDispatchTx, sendMessageCalldataSigned, submitLeafFromBundle, submitMessageFromBundle,
 } from "../src/index.js";
@@ -37,8 +37,11 @@ function signer(account: typeof alice, acknowledged = true, attest: SafeQueueSig
   return { address: account.address, attest, acknowledge: acknowledgment, signTypedData };
 }
 
-function mockQueue(input: ReturnType<typeof draft>) {
-  const tx = input.evidence.signedSafeTx.safeTx;
+function mockQueue(given: DeliveryBundle | SafeTxEnvelope) {
+  const input = "evidence" in given
+    ? { tx: given.evidence.signedSafeTx.safeTx, homeChainId: given.homeChainId, safe: given.safe, safeTxHash: given.safeTxHash }
+    : { tx: given.tx, homeChainId: given.chainId, safe: given.safe, safeTxHash: safeTxHashes(given).safeTxHash };
+  const { tx } = input;
   const record = {
     ...serializeSafeTxFields(tx), nonce: tx.nonce.toString(), operation: tx.operation,
     chainId: input.homeChainId.toString(), safe: input.safe,
@@ -169,6 +172,55 @@ describe("signed dispatch through Safe Queue", () => {
     const owner = { ...signer(bob), address: alice.address };
     await expect(queue.propose(input, owner)).rejects.toThrow("signature does not match");
     expect(request).not.toHaveBeenCalled();
+  });
+});
+
+describe("authority updates through Safe Queue", () => {
+  const queue = new SafeQueue({ apiKey: "example-token" });
+  // An ownership change's shape: a DELEGATECALL to MultiSendCallOnly.
+  const envelope = (() => {
+    const e = signedDispatchTx(10n, safe, transmitter, 7n, "0x8d80ff0a");
+    e.tx.operation = 1;
+    return e;
+  })();
+  const { safeTxHash } = safeTxHashes(envelope);
+  const authoritySigner = (account: typeof alice, acknowledged = true) => {
+    const acknowledge = vi.fn<SafeTxSigner["acknowledge"]>(() => acknowledged);
+    const signTypedData = vi.fn<SafeTxSigner["signTypedData"]>(async (data) => {
+      expect(acknowledge).toHaveBeenCalledOnce();
+      return account.signTypedData(data);
+    });
+    return { address: account.address, acknowledge, signTypedData };
+  };
+
+  it("proposes, confirms and exports an authority update's signatures in owner order", async () => {
+    const { record } = mockQueue(envelope);
+    const proposer = authoritySigner(alice), confirmer = authoritySigner(bob);
+    await expect(queue.proposeAuthority(envelope, proposer)).resolves.toBe(safeTxHash);
+    await expect(queue.confirmAuthority(envelope, confirmer)).resolves.toBe(safeTxHash);
+    expect(proposer.acknowledge).toHaveBeenCalledWith(authorityUpdateNotice, envelope);
+    expect(confirmer.acknowledge).toHaveBeenCalledWith(authorityUpdateNotice, envelope);
+
+    expect(await queue.confirmedOwners(envelope)).toEqual([alice.address, bob.address]);
+    const ordered = [...record.confirmations].sort((a, b) => a.owner.toLowerCase().localeCompare(b.owner.toLowerCase()));
+    await expect(queue.exportSignatures(envelope, [bob.address, alice.address]))
+      .resolves.toBe(concatHex(ordered.map(({ signature }) => signature)));
+  });
+
+  it("does not sign or publish when the signer declines", async () => {
+    const { request } = mockQueue(envelope);
+    const owner = authoritySigner(alice, false);
+    await expect(queue.proposeAuthority(envelope, owner)).rejects.toThrow("acknowledgment");
+    expect(owner.signTypedData).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("refuses to confirm a queued transaction other than the planned one", async () => {
+    const { record } = mockQueue(envelope);
+    Object.assign(record, { data: "0x8d80ff0b" });
+    const owner = authoritySigner(bob);
+    await expect(queue.confirmAuthority(envelope, owner)).rejects.toThrow(`does not match ${safeTxHash}`);
+    expect(owner.acknowledge).not.toHaveBeenCalled();
   });
 });
 
