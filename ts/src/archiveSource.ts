@@ -163,7 +163,7 @@ export type ArchiveReport = {
 export async function verifyEvidenceArchive(
   archive: EvidenceArchive, rpc?: Pick<PublicClient, "readContract" | "getBlock" | "getChainId">,
 ): Promise<ArchiveReport> {
-  const { cursor, scope: { chainId, guard, fromBlock } } = archive;
+  const { cursor, scope: { chainId, fromBlock } } = archive;
   if (cursor === undefined) throw new Error("the archive holds no blocks");
   const logs = guardEvents(archive);
   const of = <Name extends (typeof logs)[number]["eventName"]>(name: Name) =>
