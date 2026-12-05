@@ -97,15 +97,17 @@ export function publishMerklePackageCalldata(pkg: MerklePackage): Hex {
 }
 
 const leafFields = {
-  destination: field.bytes, nonce: field.uint, validAfter: field.uint, deadline: field.uint, calls: field.bytes, attributes: list(field.bytes),
+  destination: field.lowerBytes, nonce: field.uint, validAfter: field.uint, deadline: field.uint, calls: field.lowerBytes,
+  attributes: list(field.lowerBytes),
 } satisfies Record<keyof ExecutionLeaf, Codec<unknown>>;
 
+/** Hex is written lowercase whatever its case in memory, the one form `MerklePackageJson` and the scaffold input share. */
 const merklePackageCodec: Codec<MerklePackage> = table({
   version: constant(MERKLE_PACKAGE_VERSION, "Merkle package version"),
-  root: field.word,
-  receiverNonces: list(table({ destination: field.bytes, nextNonce: field.uint })),
+  root: field.lowerWord,
+  receiverNonces: list(table({ destination: field.lowerBytes, nextNonce: field.uint })),
   leaves: list(mapped(
-    table({ ...leafFields, hash: field.word, proof: list(field.word) }),
+    table({ ...leafFields, hash: field.lowerWord, proof: list(field.lowerWord) }),
     ({ hash, proof, ...leaf }) => ({ leaf, hash, proof }),
     ({ leaf, hash, proof }) => ({ ...leaf, hash, proof }),
   )),
