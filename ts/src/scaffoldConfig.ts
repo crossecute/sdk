@@ -2,13 +2,15 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type Address, type PublicClient } from "viem";
-import { AuthoritySource, planAuthorityCatchUp } from "./authority.js";
+import { planAuthorityCatchUp } from "./authorityRelay.js";
+import { AuthoritySource } from "./authoritySource.js";
 import { address, array, bytesHex, callList, object, text, uint } from "./json.js";
 import { parseMerklePackage } from "./merkle.js";
+import { SCAFFOLD_INPUT_ENV, scaffoldFiles, scaffoldScript } from "./scaffoldClaim.js";
+import { safeGuard, scaffoldProposal } from "./scaffoldDerive.js";
 import {
-  type AuthorityRelayInputEntry, type ScaffoldInput, type ScaffoldKind, DEFAULT_FEE_BUFFER_BPS, SCAFFOLD_INPUT_ENV, rpcEnvName, safeGuard,
-  scaffoldFiles, scaffoldProposal, scaffoldScript, scaffoldScripts,
-} from "./scaffold.js";
+  type AuthorityRelayInputEntry, type ScaffoldInput, type ScaffoldKind, DEFAULT_FEE_BUFFER_BPS, rpcEnvName, scaffoldScripts,
+} from "./scaffoldInput.js";
 import { sourceAuthorityGuardAbi } from "./signedAbi.js";
 
 /** What `crossecute scaffold` reads from each chain. */

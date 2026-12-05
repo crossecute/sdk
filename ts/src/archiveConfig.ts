@@ -2,10 +2,10 @@ import { type Address, type PublicClient, isAddressEqual } from "viem";
 import { EvidenceArchive } from "./archive.js";
 import { ArchivedEvidenceSource, OfflineEvidenceSource, verifyEvidenceArchive } from "./archiveSource.js";
 import { type SyncClient, finalizedBlock, syncEvidenceArchive } from "./archiveSync.js";
-import { receiverAuthoritySelection, submitAuthorityBatchCalldata } from "./authority.js";
+import { receiverAuthoritySelection, submitAuthorityBatchCalldata } from "./authorityRelay.js";
 import { encodeEvm } from "./encoding.js";
 import { address, object, text, uint, word } from "./json.js";
-import { rpcEnvName } from "./scaffold.js";
+import { rpcEnvName } from "./scaffoldInput.js";
 import { type AuthorityGraph, encodeAuthorityGraph, relayLeafCalldata, submitLeafCalldata } from "./signed.js";
 import { signedReceiverAbi } from "./signedAbi.js";
 
