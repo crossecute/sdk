@@ -226,6 +226,34 @@ describe("crossecute scaffold", () => {
     expect(args).toEqual([merkle.root]);
   });
 
+  it("reads each kind's config fields, chain-derived ones replaced, before any chain read", async () => {
+    const noRpc = () => { throw new Error("no rpc"); };
+    const claim = "producerRepo, safeNetwork, sourceRpcEnv, sourceBlock, safe, nonce, registry";
+    for (const [kind, required, optional] of [
+      ["signed-send", "transmitter, destinationChainId, calls, attributes", ", feeBufferBps"],
+      ["register-root", "transmitter, merkle", ""],
+      ["signed-bootstrap", "transmitter, destinationChainId, setupCalls, attributes, guardFromBlock", ", feeBufferBps"],
+      ["authority-relay", "relays, guardFromBlock", ", multicall"],
+    ]) {
+      await expect(scaffoldFromConfig(kind, base, "x", noRpc)).rejects.toThrow(
+        `config: fields must be exactly ${claim}, ${required} and optionally producerCommit, producerSetup${optional}`);
+    }
+    const relay = {
+      destinationRpcEnv: "BASE_RPC_URL", destinationBlock: "5", transmitter: base.safe, receiver: base.registry, attributes: [],
+    };
+    const relayConfig = { ...base, guardFromBlock: "1", relays: [relay] };
+    await expect(scaffoldFromConfig("authority-relay", { ...relayConfig, relays: [{ ...relay, receiver: "0x12" }] }, "x", noRpc))
+      .rejects.toThrow("config.relays[0].receiver: not an address");
+    await expect(scaffoldFromConfig("authority-relay", { ...relayConfig, relays: [{ ...relay, previousHead: base.safe }] }, "x", noRpc))
+      .rejects.toThrow("config.relays[0]: fields must be exactly");
+    const bootstrap = {
+      ...base, transmitter: base.safe, destinationChainId: "8453", setupCalls: send.input.calls, attributes: [], guardFromBlock: "1",
+    };
+    for (const [kind, config] of [["authority-relay", relayConfig], ["signed-bootstrap", bootstrap]] as const) {
+      await expect(scaffoldFromConfig(kind, config, "x", noRpc)).rejects.toThrow("no rpc");
+    }
+  });
+
   it("refuses an unknown kind or config field", async () => {
     await expect(scaffoldFromConfig("relay", base, "x", () => { throw new Error("no rpc"); })).rejects.toThrow("unknown scaffold kind");
     await expect(scaffoldFromConfig("register-root", { ...base, transmitter: base.safe, merkle: "m.json", extra: 1 }, "x",

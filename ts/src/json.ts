@@ -1,5 +1,4 @@
 import { type Hex, getAddress, type Address } from "viem";
-import type { Call } from "./encoding.js";
 
 /** Strict readers for exported JSON: decimal-string integers, complete hex bytes, exact key sets. */
 export function uint(v: unknown, at: string): bigint {
@@ -43,18 +42,15 @@ export function text(v: unknown, at: string): string {
   return v;
 }
 
+export function rpcEnvName(value: string, at = "RPC environment variable"): string {
+  if (!/^[A-Z_][A-Z0-9_]*$/.test(value)) throw new Error(`${at}: invalid environment variable name ${JSON.stringify(value)}`);
+  return value;
+}
+
 /** An array, with each element read by `item` at `${at}[i]` when given. */
 export function array(v: unknown, at: string): unknown[];
 export function array<T>(v: unknown, at: string, item: (v: unknown, at: string) => T): T[];
 export function array<T>(v: unknown, at: string, item?: (v: unknown, at: string) => T): unknown[] {
   if (!Array.isArray(v)) throw new Error(`${at}: not an array`);
   return item ? v.map((x, i) => item(x, `${at}[${i}]`)) : v;
-}
-
-/** `[{"target","value","data"}]`, the layout `Call` takes in every SDK file. */
-export function callList(v: unknown, at: string): Call[] {
-  return array(v, at, (c, at) => {
-    const o = object(c, ["target", "value", "data"], at);
-    return { target: address(o.target, `${at}.target`), value: uint(o.value, `${at}.value`), data: bytesHex(o.data, `${at}.data`) };
-  });
 }

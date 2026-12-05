@@ -34,6 +34,15 @@ describe("plan files", () => {
     expect(() => parsePlan(json.replace("crossecute-plan/1", "crossecute-plan/2"))).toThrow("unsupported plan version");
   });
 
+  it("refuses keys PlanJson does not write", () => {
+    const extra = JSON.parse(json);
+    extra.batches[0].operation = "0";
+    expect(() => parsePlan(JSON.stringify(extra))).toThrow("plan.batches[0]: fields must be exactly");
+    const missing = JSON.parse(json);
+    delete missing.fee;
+    expect(() => parsePlan(JSON.stringify(missing))).toThrow("plan: fields must be exactly");
+  });
+
   it("rejects a non-decimal amount", () => {
     const raw = JSON.parse(json);
     raw.fee = 1;

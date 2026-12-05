@@ -254,8 +254,8 @@ in `ts/src/forgeAttest.ts`, the one the signing commands run.
 import { parsePlan, requirePlan, parseSafeTxTypedData, requireSafeTx, safeTxHashes, encodeEvm, encodeCalls, chainKey } from "@crossecute/sdk";
 ```
 
-`parsePlan` reads unsigned integers as decimal strings within `uint256` and normalizes
-complete hex bytes to lowercase. `requirePlan` re-derives each home call from its batch and
+`parsePlan` reads exactly the keys `PlanJson` writes, unsigned integers as decimal strings
+within `uint256`, and complete hex bytes, which it normalizes to lowercase. `requirePlan` re-derives each home call from its batch and
 throws if the calldata differs.
 `requireSafeTx` throws unless the typed data is the one Safe transaction that carries the plan:
 the owner Safe's domain on the home chain, no gas refund, and the plan's call directly or all

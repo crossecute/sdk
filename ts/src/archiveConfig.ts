@@ -4,8 +4,7 @@ import { ArchivedEvidenceSource, OfflineEvidenceSource, verifyEvidenceArchive } 
 import { type SyncClient, finalizedBlock, syncEvidenceArchive } from "./archiveSync.js";
 import { receiverAuthoritySelection, submitAuthorityBatchCalldata } from "./authorityRelay.js";
 import { encodeEvm } from "./encoding.js";
-import { address, object, text, uint, word } from "./json.js";
-import { rpcEnvName } from "./scaffoldInput.js";
+import { address, object, rpcEnvName, text, uint, word } from "./json.js";
 import { type AuthorityGraph, encodeAuthorityGraph, relayLeafCalldata, submitLeafCalldata } from "./signed.js";
 import { signedReceiverAbi } from "./signedAbi.js";
 
