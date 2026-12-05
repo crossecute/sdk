@@ -1,7 +1,7 @@
-import { type Address, type Hex, concat, encodeFunctionData, getAddress, hashDomain, hashStruct, hashTypedData, numberToHex, padHex } from "viem";
+import { type Address, type Hex, concat, encodeFunctionData, hashDomain, hashStruct, hashTypedData, numberToHex, padHex } from "viem";
 import { type Plan, requirePlan } from "./plan.js";
 import { type Codec, field, mapped, table } from "./codec.js";
-import { uint, word } from "./json.js";
+import { address, uint, word } from "./json.js";
 import { multiSendAbi } from "./safeAbi.js";
 
 /** Safe's EIP-712 `SafeTx`. */
@@ -71,7 +71,7 @@ export function parseSafeTxTypedData(json: string): SafeTxEnvelope {
   if (domainKeys !== "chainId,verifyingContract") throw new Error("domain must hold exactly chainId and verifyingContract");
   return {
     chainId: uint(raw.domain.chainId, "domain.chainId"),
-    safe: getAddress(raw.domain.verifyingContract),
+    safe: address(raw.domain.verifyingContract, "domain.verifyingContract"),
     tx: parseSafeTxFields(raw.message, "message"),
   };
 }

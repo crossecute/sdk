@@ -76,7 +76,7 @@ describe("Safe transaction typed data", () => {
     expect(() => parseSafeTxTypedData(JSON.stringify(raw))).toThrow("SafeTx types");
   });
 
-  it("names each malformed message field by its path", () => {
+  it("names each malformed message and domain field by its path", () => {
     const edited = (f: (raw: any) => void) => { const raw = JSON.parse(envelopeJson); f(raw); return JSON.stringify(raw); };
     expect(() => parseSafeTxTypedData(edited((r) => { r.message.to = 5; }))).toThrow("message.to: not an address");
     expect(() => parseSafeTxTypedData(edited((r) => { r.message.gasToken = "0x12"; }))).toThrow("message.gasToken: not an address");
@@ -84,6 +84,7 @@ describe("Safe transaction typed data", () => {
     expect(() => parseSafeTxTypedData(edited((r) => { r.message.value = 1; }))).toThrow("message.value: not a decimal string");
     expect(() => parseSafeTxTypedData(edited((r) => { delete r.message.nonce; }))).toThrow("message: fields must be exactly");
     expect(() => parseSafeTxTypedData(edited((r) => { delete r.message; }))).toThrow("message: not an object");
+    expect(() => parseSafeTxTypedData(edited((r) => { r.domain.verifyingContract = 1; }))).toThrow("domain.verifyingContract: not an address");
   });
 
   it("writes the message fields in SafeTx type order", () => {
