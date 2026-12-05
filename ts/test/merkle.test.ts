@@ -4,6 +4,7 @@ import { type Hex, decodeFunctionData } from "viem";
 import * as s from "../src/signed.js";
 import * as m from "../src/merkle.js";
 import { crossecuteGuardAbi } from "../src/signedAbi.js";
+import { mixedCaseHex } from "./hexCase.js";
 
 const vectors = JSON.parse(readFileSync(new URL("../../vectors/merkle.json", import.meta.url), "utf8"));
 
@@ -109,6 +110,12 @@ describe("package JSON", () => {
     const json = m.serializeMerklePackage(pkg());
     expect(JSON.parse(json).receiverNonces[0].nextNonce).toBe("3");
     expect(m.parseMerklePackage(json)).toEqual(pkg());
+  });
+  it("writes hex lowercase whatever its case in memory", () => {
+    const mixed = mixedCaseHex(pkg());
+    expect(mixed.root).not.toBe(pkg().root);
+    expect(m.merklePackageToJsonObject(mixed)).toEqual(m.merklePackageToJsonObject(pkg()));
+    expect(m.serializeMerklePackage(mixed)).toBe(m.serializeMerklePackage(pkg()));
   });
   it("detects a tampered root, hash, proof or leaf", () => {
     const edit = (f: (o: any) => void) => { const o = JSON.parse(m.serializeMerklePackage(pkg())); f(o); return JSON.stringify(o); };

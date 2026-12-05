@@ -9,6 +9,7 @@ import {
   serializeMerklePackage, serializeScaffoldInput, signedTransmitterAbi,
 } from "../src/index.js";
 import { scaffoldFromConfig } from "../src/scaffoldConfig.js";
+import { mixedCaseHex } from "./hexCase.js";
 
 type Reads = {
   safeVersion: string; safeNonce: string; recipient?: Hex; threshold?: string; fee?: string; balance?: string;
@@ -92,6 +93,16 @@ describe("scaffold inputs", () => {
       JSON.stringify(JSON.parse(text), null, 2) + "\n",
     ]) expect(() => parseScaffoldInput(bad)).toThrow();
     expect(() => parseScaffoldInput(text.replace('"kind":"signed-send"', '"kind":"other"'))).toThrow("input.kind");
+  });
+
+  it("writes a register-root package canonically whatever its hex case in memory", () => {
+    const text = JSON.stringify(vector("register-root").input) + "\n";
+    const input = parseScaffoldInput(text);
+    if (input.kind !== "register-root") throw new Error("not register-root");
+    const mixed = { ...input, merkle: mixedCaseHex(input.merkle) };
+    expect(mixed.merkle.root).not.toBe(input.merkle.root);
+    expect(serializeScaffoldInput(mixed)).toBe(text);
+    expect(parseScaffoldInput(serializeScaffoldInput(mixed))).toEqual(input);
   });
 
   it("derives the output path as ProposalJson.outputPath does", () => {
