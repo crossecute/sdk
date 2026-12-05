@@ -71,6 +71,21 @@ describe("evidence archive files", () => {
     expect(await readdir(segments(archive))).toEqual([]);
   });
 
+  it("refuses a log index a number cannot hold exactly", async () => {
+    const archive = await EvidenceArchive.create(directory, scope);
+    await archive.append(segment(5n, 9n, { logs: [log(6n, Number.MAX_SAFE_INTEGER)] }));
+    const path = join(segments(archive), "5.json");
+    expect(await readFile(path, "utf8")).toContain(`"logIndex":"${Number.MAX_SAFE_INTEGER}"`);
+    await expect(archive.append(segment(10n, 11n, { logs: [log(10n, 2 ** 53)] })))
+      .rejects.toThrow("10.json.logs[0].logIndex: exceeds Number.MAX_SAFE_INTEGER");
+    expect(await readdir(segments(archive))).toEqual(["5.json"]);
+    // A well-formed file, digest included, holding an index past 2^53 that `Number` would round.
+    const { body } = JSON.parse(await readFile(path, "utf8"));
+    const text = JSON.stringify({ ...body, logs: [{ ...body.logs[0], logIndex: "9007199254740993" }] });
+    await writeFile(path, `{"keccak256":"${keccak256(stringToHex(text))}","body":${text}}\n`);
+    await expect(EvidenceArchive.open(directory, scope)).rejects.toThrow("5.json.logs[0].logIndex: exceeds Number.MAX_SAFE_INTEGER");
+  });
+
   it("reports a missing segment and recovers once it is restored", async () => {
     const archive = await twoSegments();
     const file = join(segments(archive), "5.json");
