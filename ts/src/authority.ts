@@ -1,11 +1,12 @@
 import { IReceiverAuthorityAbi } from "@crossecute/protocol/abi";
 import {
   type Address, type ContractFunctionReturnType, type Hex, type PublicClient, concatHex, decodeAbiParameters, decodeFunctionData, decodeFunctionResult, encodeAbiParameters,
-  encodeFunctionData, isAddressEqual, keccak256, parseAbi, sliceHex, size, toFunctionSelector, zeroHash,
+  encodeFunctionData, getAbiItem, isAddressEqual, keccak256, parseAbi, sliceHex, size, toFunctionSelector, zeroHash,
 } from "viem";
 import { type Call, encodeEvm } from "./encoding.js";
 import { safeSignatureEntries } from "./quorum.js";
 import { isContractRevert } from "./rpc.js";
+import { multiSendAbi, safeAbi } from "./safeAbi.js";
 import { type SafeTx, type SafeTxEnvelope, multiSendCalldata, safeTxHashes } from "./safeTx.js";
 import {
   type AuthorityGraph, type NestedSafeApproval, authorityGraphHash, authorityRecordHash, decodeAuthorityGraph,
@@ -17,11 +18,6 @@ const multicallAbi = parseAbi([
   "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[])",
   "function aggregate3Value((address target, bool allowFailure, uint256 value, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[])",
 ]);
-const safeAbi = parseAbi([
-  "function execTransaction(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, address refundReceiver, bytes signatures) payable returns (bool success)",
-  "function multiSend(bytes transactions) payable",
-  "function checkSignatures(address executor, bytes32 dataHash, bytes signatures) view",
-]);
 const mutationLengths = new Map(parseAbi([
   "function addOwnerWithThreshold(address owner, uint256 threshold)",
   "function removeOwner(address prevOwner, address owner, uint256 threshold)",
@@ -30,7 +26,8 @@ const mutationLengths = new Map(parseAbi([
 ]).map((item) => [toFunctionSelector(item), 4 + item.inputs.length * 32]));
 const packedCallHeader = 1 + 20 + 32 + 32;
 const registrationSize = 4 + 2 * 32;
-const submissionTypes = signedReceiverAbi.find((entry) => entry.name === "submitAuthority")!.inputs;
+const submitAuthority = getAbiItem({ abi: signedReceiverAbi, name: "submitAuthority" });
+const submissionTypes = submitAuthority.inputs;
 export type AuthoritySubmission = ReturnType<typeof decodeAuthoritySubmission>;
 export type ChildUpdate = AuthoritySubmission["childUpdates"][number];
 export type AuthoritySelection = ContractFunctionReturnType<typeof IReceiverAuthorityAbi, "view", "selection">;
@@ -219,9 +216,9 @@ export async function prepareAuthorityExecution({
   return execution;
 }
 
-const authorityActivated = sourceAuthorityGuardAbi.find((entry) => entry.name === "AuthorityActivated")!;
-const authorityPublished = sourceAuthorityGuardAbi.find((entry) => entry.name === "AuthorityPublished")!;
-const authorityExecuted = sourceAuthorityGuardAbi.find((entry) => entry.name === "AuthorityUpdateExecuted")!;
+const authorityActivated = getAbiItem({ abi: sourceAuthorityGuardAbi, name: "AuthorityActivated" });
+const authorityPublished = getAbiItem({ abi: sourceAuthorityGuardAbi, name: "AuthorityPublished" });
+const authorityExecuted = getAbiItem({ abi: sourceAuthorityGuardAbi, name: "AuthorityUpdateExecuted" });
 
 /** The `AuthorityUpdate` a published submission's signed transaction authorizes. */
 function authorityUpdate(submission: AuthoritySubmission, guard: Address) {
@@ -231,7 +228,7 @@ function authorityUpdate(submission: AuthoritySubmission, guard: Address) {
     if (update.functionName === "selectAuthority") return update.args[0];
   }
   if (operation === 1) {
-    const packed = decodeFunctionData({ abi: safeAbi, data });
+    const packed = decodeFunctionData({ abi: multiSendAbi, data });
     if (packed.functionName === "multiSend") {
       const [calls] = packed.args;
       const registration = decodeFunctionData({ abi: sourceAuthorityGuardAbi, data: sliceHex(calls, packedCallHeader, packedCallHeader + registrationSize) });
@@ -499,8 +496,7 @@ export async function planChildUpdates(
 }
 
 export function submitAuthorityCalldata(update: Pick<PublishedAuthority, "bytes">): Hex {
-  const submit = signedReceiverAbi.find((entry) => entry.name === "submitAuthority")!;
-  return concatHex([toFunctionSelector(submit), update.bytes]);
+  return concatHex([toFunctionSelector(submitAuthority), update.bytes]);
 }
 
 export function submitAuthorityBatchCalldata(updates: readonly PublishedAuthority[]): Hex {

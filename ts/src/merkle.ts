@@ -105,7 +105,7 @@ const LEAF_FIELDS: readonly (readonly [keyof ExecutionLeaf & string, FieldType])
 function fieldFromJSON(v: unknown, type: FieldType, at: string): unknown {
   if (type === "uint") return uint(v, at);
   if (type === "bytes") return bytesHex(v, at);
-  return array(v, at).map((a, i) => bytesHex(a, `${at}[${i}]`));
+  return array(v, at, bytesHex);
 }
 
 export function merklePackageToJsonObject(pkg: MerklePackage): unknown {
@@ -131,16 +131,16 @@ export function merklePackageFromJsonObject(raw: unknown, at = "merkle"): Merkle
   return {
     version: MERKLE_PACKAGE_VERSION,
     root: word(o.root, `${at}.root`),
-    receiverNonces: array(o.receiverNonces, `${at}.receiverNonces`).map((r, i) => {
-      const n = object(r, ["destination", "nextNonce"], `${at}.receiverNonces[${i}]`);
-      return { destination: bytesHex(n.destination, "destination"), nextNonce: uint(n.nextNonce, "nextNonce") };
+    receiverNonces: array(o.receiverNonces, `${at}.receiverNonces`, (r, at) => {
+      const n = object(r, ["destination", "nextNonce"], at);
+      return { destination: bytesHex(n.destination, `${at}.destination`), nextNonce: uint(n.nextNonce, `${at}.nextNonce`) };
     }),
-    leaves: array(o.leaves, `${at}.leaves`).map((r, i): MerkleEntry => {
-      const p = `${at}.leaves[${i}]`, l = object(r, [...LEAF_FIELDS.map(([name]) => name), "hash", "proof"], p);
+    leaves: array(o.leaves, `${at}.leaves`, (r, p): MerkleEntry => {
+      const l = object(r, [...LEAF_FIELDS.map(([name]) => name), "hash", "proof"], p);
       return {
         leaf: Object.fromEntries(LEAF_FIELDS.map(([name, type]) => [name, fieldFromJSON(l[name], type, `${p}.${name}`)])) as unknown as ExecutionLeaf,
         hash: word(l.hash, `${p}.hash`),
-        proof: array(l.proof, `${p}.proof`).map((w, j) => word(w, `${p}.proof[${j}]`)),
+        proof: array(l.proof, `${p}.proof`, word),
       };
     }),
   };

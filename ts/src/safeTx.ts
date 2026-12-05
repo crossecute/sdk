@@ -1,6 +1,7 @@
 import { type Address, type Hex, concat, encodeFunctionData, getAddress, hashDomain, hashStruct, hashTypedData, numberToHex, padHex } from "viem";
 import { type Plan, requirePlan } from "./plan.js";
 import { bytesHex, uint, word } from "./json.js";
+import { multiSendAbi } from "./safeAbi.js";
 
 /** Safe's EIP-712 `SafeTx`. */
 export type SafeTx = {
@@ -57,10 +58,6 @@ export const multiSendCallOnly: Record<string, { addresses: Address[]; codeHash:
     codeHash: "0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663",
   },
 };
-
-const multiSendAbi = [
-  { type: "function", name: "multiSend", inputs: [{ name: "transactions", type: "bytes" }], outputs: [], stateMutability: "payable" },
-] as const;
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 

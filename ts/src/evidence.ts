@@ -1,4 +1,4 @@
-import { type Address, type Hex, sliceHex, size, toFunctionSelector } from "viem";
+import { type Address, type Hex, getAbiItem, sliceHex, size, toFunctionSelector } from "viem";
 import { AuthoritySource } from "./authority.js";
 import { InvalidSignedEvidence, requireSafeQuorum } from "./quorum.js";
 import { isContractRevert } from "./rpc.js";
@@ -8,11 +8,9 @@ import {
 } from "./signed.js";
 import { crossecuteGuardAbi, signedTransmitterAbi } from "./signedAbi.js";
 
-const leafPublished = crossecuteGuardAbi.find((entry) => entry.name === "LeafPublished")!;
-const registrationPublished = crossecuteGuardAbi.find((entry) => entry.name === "RootRegistrationPublished")!;
-const registerRootSelector = toFunctionSelector(
-  signedTransmitterAbi.find((entry) => entry.name === "registerRoot")!,
-);
+const leafPublished = getAbiItem({ abi: crossecuteGuardAbi, name: "LeafPublished" });
+const registrationPublished = getAbiItem({ abi: crossecuteGuardAbi, name: "RootRegistrationPublished" });
+const registerRootSelector = toFunctionSelector(getAbiItem({ abi: signedTransmitterAbi, name: "registerRoot" }));
 
 /** `leaf` is absent when the published bytes are not an execution leaf. */
 export type PublishedLeaf = { bytes: Hex; hash: Hex; leaf?: ExecutionLeaf };
