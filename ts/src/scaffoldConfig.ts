@@ -1,51 +1,54 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Address, type Hex, type PublicClient } from "viem";
-import { AuthoritySource, planAuthorityCatchUp } from "./authority.js";
-import { address, array, bytesHex, object, text, uint } from "./json.js";
+import { type Address, type PublicClient } from "viem";
+import { planAuthorityCatchUp } from "./authorityRelay.js";
+import { AuthoritySource } from "./authoritySource.js";
+import { type Fields, field, list, omit, optional, pick, table } from "./codec.js";
 import { parseMerklePackage } from "./merkle.js";
-import {
-  type AuthorityRelayInputEntry, type ScaffoldInput, type ScaffoldKind, DEFAULT_FEE_BUFFER_BPS, SCAFFOLD_INPUT_ENV, rpcEnvName, safeGuard,
-  scaffoldFiles, scaffoldProposal, scaffoldScript, scaffoldScripts,
-} from "./scaffold.js";
+import { SCAFFOLD_INPUT_ENV, scaffoldFiles, scaffoldScript } from "./scaffoldClaim.js";
+import { safeGuard, scaffoldProposal } from "./scaffoldDerive.js";
+import { type AuthorityRelayInputEntry, type ScaffoldInput, type ScaffoldKind, DEFAULT_FEE_BUFFER_BPS, scaffoldScripts } from "./scaffoldInput.js";
+import { relayFields, rpcEnv, scaffoldHeader, scaffoldKindFields } from "./scaffoldKinds.js";
 import { sourceAuthorityGuardAbi } from "./signedAbi.js";
 
 /** What `crossecute scaffold` reads from each chain. */
 export type ScaffoldClient = Pick<PublicClient, "getChainId" | "readContract" | "getBalance" | "getLogs">;
 
-const claimKeys = ["producerRepo", "safeNetwork", "sourceRpcEnv", "sourceBlock", "safe", "nonce", "registry"];
-const claimOptional = ["producerCommit", "producerSetup"];
-const kindKeys: Record<ScaffoldKind, { required: string[]; optional: string[] }> = {
-  "signed-send": { required: ["transmitter", "destinationChainId", "calls", "attributes"], optional: ["feeBufferBps"] },
-  "register-root": { required: ["transmitter", "merkle"], optional: [] },
-  "signed-bootstrap": {
-    required: ["transmitter", "destinationChainId", "setupCalls", "attributes", "guardFromBlock"], optional: ["feeBufferBps"],
-  },
-  "authority-relay": { required: ["guardFromBlock", "relays"], optional: ["multicall"] },
+const claimFields = {
+  producerRepo: field.text, producerCommit: optional(field.text), producerSetup: optional(field.text), safeNetwork: field.text,
+  sourceRpcEnv: rpcEnv, sourceBlock: field.uint, ...omit(scaffoldHeader, "chainId"),
 };
+const configRelay = table(pick(relayFields, "destinationRpcEnv", "destinationBlock", "transmitter", "receiver", "attributes"));
 
-function callsFrom(v: unknown, at: string) {
-  return array(v, at).map((c, i) => {
-    const o = object(c, ["target", "value", "data"], `${at}[${i}]`);
-    return { target: address(o.target, `${at}[${i}].target`), value: uint(o.value, `${at}[${i}].value`), data: bytesHex(o.data, `${at}[${i}].data`) };
-  });
+/** A kind's config: the claim fields and its input fields, with what the source chain supplies replaced. Read only. */
+function kindConfig<K extends ScaffoldKind, F extends Fields>(kind: K, fields: F) {
+  const config = table({ ...claimFields, ...fields });
+  return { read: (v: unknown, at: string) => ({ kind, ...config.read(v, at) }) };
 }
-const bytesFrom = (v: unknown, at: string): Hex[] => array(v, at).map((b, i) => bytesHex(b, `${at}[${i}]`));
+const configs = {
+  "signed-send": kindConfig("signed-send", { ...scaffoldKindFields["signed-send"], feeBufferBps: optional(field.uint) }),
+  /** The path of a Merkle package file. */
+  "register-root": kindConfig("register-root", { ...scaffoldKindFields["register-root"], merkle: field.text }),
+  "signed-bootstrap": kindConfig("signed-bootstrap", {
+    ...omit(scaffoldKindFields["signed-bootstrap"], "authority"), feeBufferBps: optional(field.uint), guardFromBlock: field.uint,
+  }),
+  "authority-relay": kindConfig("authority-relay", {
+    ...scaffoldKindFields["authority-relay"], relays: list(configRelay), guardFromBlock: field.uint,
+  }),
+};
+type RelayConfig = ReturnType<typeof configRelay.read>;
 
 /** The next update for one receiver, or null when it is current. */
 async function relayEntry(
-  raw: unknown, at: string, source: AuthoritySource, sourceRpc: ScaffoldClient, rpcFor: (env: string) => ScaffoldClient,
+  r: RelayConfig, source: AuthoritySource, sourceRpc: ScaffoldClient, rpcFor: (env: string) => ScaffoldClient,
   safe: Address, nonce: bigint, log: (line: string) => void,
 ): Promise<AuthorityRelayInputEntry | null> {
-  const r = object(raw, ["destinationRpcEnv", "destinationBlock", "transmitter", "receiver", "attributes"], at);
-  const destinationRpcEnv = rpcEnvName(text(r.destinationRpcEnv, `${at}.destinationRpcEnv`), `${at}.destinationRpcEnv`);
+  const { destinationRpcEnv, destinationBlock } = r;
   const receiverRpc = rpcFor(destinationRpcEnv);
-  const destinationBlock = uint(r.destinationBlock, `${at}.destinationBlock`);
   const plan = await planAuthorityCatchUp({
     source, sourceRpc, receiverRpc, destinationChainId: BigInt(await receiverRpc.getChainId()), destinationBlock,
-    safe, nonce, transmitter: address(r.transmitter, `${at}.transmitter`), receiver: address(r.receiver, `${at}.receiver`),
-    attributes: bytesFrom(r.attributes, `${at}.attributes`),
+    safe, nonce, transmitter: r.transmitter, receiver: r.receiver, attributes: r.attributes,
   });
   if (plan.status === "current") {
     log(`Receiver ${r.receiver} is current at ${plan.destination.updateHead}.`);
@@ -72,59 +75,47 @@ export async function scaffoldFromConfig(
   { root = ".", log = console.log }: { root?: string; log?: (line: string) => void } = {},
 ) {
   if (!Object.hasOwn(scaffoldScripts, kindArg)) throw new Error(`unknown scaffold kind ${JSON.stringify(kindArg)}`);
-  const kind = kindArg as ScaffoldKind;
-  const keys = kindKeys[kind];
-  const c = object(config, [...claimKeys, ...keys.required], "config", [...claimOptional, ...keys.optional]);
-  const sourceRpcEnv = rpcEnvName(text(c.sourceRpcEnv, "sourceRpcEnv"), "sourceRpcEnv");
-  const sourceBlock = uint(c.sourceBlock, "sourceBlock");
+  const c = configs[kindArg as ScaffoldKind].read(config, "config");
+  const { sourceRpcEnv, sourceBlock } = c;
   const sourceRpc = rpcFor(sourceRpcEnv);
   const chainId = BigInt(await sourceRpc.getChainId());
-  const header = { chainId, safe: address(c.safe, "safe"), nonce: uint(c.nonce, "nonce"), registry: address(c.registry, "registry") };
-  const feeBufferBps = c.feeBufferBps === undefined ? DEFAULT_FEE_BUFFER_BPS : uint(c.feeBufferBps, "feeBufferBps");
+  const header = { chainId, safe: c.safe, nonce: c.nonce, registry: c.registry };
   const inputPath = `${directory.replace(/\/+$/, "")}/input.json`;
 
   let input: ScaffoldInput;
-  if (kind === "signed-send") {
-    input = {
-      kind, ...header, transmitter: address(c.transmitter, "transmitter"),
-      destinationChainId: uint(c.destinationChainId, "destinationChainId"), calls: callsFrom(c.calls, "calls"),
-      attributes: bytesFrom(c.attributes, "attributes"), feeBufferBps,
-    };
-  } else if (kind === "register-root") {
-    input = {
-      kind, ...header, transmitter: address(c.transmitter, "transmitter"),
-      merkle: parseMerklePackage(readFileSync(text(c.merkle, "merkle"), "utf8")),
-    };
+  if (c.kind === "signed-send") {
+    const { transmitter, destinationChainId, calls, attributes, feeBufferBps = DEFAULT_FEE_BUFFER_BPS } = c;
+    input = { kind: c.kind, ...header, transmitter, destinationChainId, calls, attributes, feeBufferBps };
+  } else if (c.kind === "register-root") {
+    input = { kind: c.kind, ...header, transmitter: c.transmitter, merkle: parseMerklePackage(readFileSync(c.merkle, "utf8")) };
   } else {
     // The Safe's transaction guard is its source authority guard, where publications and selections live.
     const guard = await safeGuard(sourceRpc, header.safe, sourceBlock);
-    const source = new AuthoritySource(sourceRpc, chainId, guard, sourceBlock, uint(c.guardFromBlock, "guardFromBlock"));
-    if (kind === "signed-bootstrap") {
+    const source = new AuthoritySource(sourceRpc, chainId, guard, sourceBlock, c.guardFromBlock);
+    if (c.kind === "signed-bootstrap") {
       const selection = await sourceRpc.readContract({
         address: guard, abi: sourceAuthorityGuardAbi, functionName: "selection", args: [header.safe], blockNumber: sourceBlock,
       });
+      const { transmitter, destinationChainId, setupCalls, attributes, feeBufferBps = DEFAULT_FEE_BUFFER_BPS } = c;
       input = {
-        kind, ...header, transmitter: address(c.transmitter, "transmitter"),
-        destinationChainId: uint(c.destinationChainId, "destinationChainId"), setupCalls: callsFrom(c.setupCalls, "setupCalls"),
-        attributes: bytesFrom(c.attributes, "attributes"), feeBufferBps, authority: await source.witness(header.safe, selection),
+        kind: c.kind, ...header, transmitter, destinationChainId, setupCalls, attributes, feeBufferBps,
+        authority: await source.witness(header.safe, selection),
       };
     } else {
       const relays: AuthorityRelayInputEntry[] = [];
-      for (const [i, raw] of array(c.relays, "relays").entries()) {
-        const entry = await relayEntry(raw, `relays[${i}]`, source, sourceRpc, rpcFor, header.safe, header.nonce, log);
+      for (const r of c.relays) {
+        const entry = await relayEntry(r, source, sourceRpc, rpcFor, header.safe, header.nonce, log);
         if (entry) relays.push(entry);
       }
       if (!relays.length) return null;
-      input = { kind, ...header, ...(c.multicall !== undefined && { multicall: address(c.multicall, "multicall") }), relays };
+      input = { kind: c.kind, ...header, ...(c.multicall !== undefined && { multicall: c.multicall }), relays };
     }
   }
 
   const proposal = await scaffoldProposal(sourceRpc, input, sourceBlock);
   const files = scaffoldFiles(proposal, {
-    producerRepo: text(c.producerRepo, "producerRepo"),
-    producerCommit: c.producerCommit === undefined ? undefined : text(c.producerCommit, "producerCommit"),
-    producerSetup: c.producerSetup === undefined ? undefined : text(c.producerSetup, "producerSetup"),
-    sourceRpcEnv, sourceBlock, safeNetwork: text(c.safeNetwork, "safeNetwork"), inputPath,
+    producerRepo: c.producerRepo, producerCommit: c.producerCommit, producerSetup: c.producerSetup,
+    sourceRpcEnv, sourceBlock, safeNetwork: c.safeNetwork, inputPath,
   });
   const claimPath = join(directory, "attest.toml");
   const bundlePath = files.bundle === undefined ? undefined : join(directory, "unsigned-bundle.json");
@@ -142,6 +133,6 @@ export async function scaffoldFromConfig(
   log(`Wrote ${[inputPath, claimPath, bundlePath].filter(Boolean).join(", ")}.`);
   log(`Safe transaction hash: ${files.safeTxHash}`);
   log("Run the producer locally, commit the input and claim, then set producer_commit in the claim:");
-  log(`  ${SCAFFOLD_INPUT_ENV}=${inputPath} forge script ${scaffoldScript(kind)} --fork-url "$${sourceRpcEnv}" --fork-block-number ${sourceBlock}`);
+  log(`  ${SCAFFOLD_INPUT_ENV}=${inputPath} forge script ${scaffoldScript(c.kind)} --fork-url "$${sourceRpcEnv}" --fork-block-number ${sourceBlock}`);
   return { ...files, claimPath, bundlePath };
 }

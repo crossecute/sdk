@@ -2,7 +2,8 @@ import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { type Address, type Hex, getAddress } from "viem";
 import { isCode, makeDirectory, readBody, writeOnce } from "./files.js";
-import { address, array, bytesHex, object, uint, word } from "./json.js";
+import { type Codec, constant, field, list, mapped, table } from "./codec.js";
+import { uint } from "./json.js";
 
 /** One guard log as the source RPC returned it. */
 export type ArchivedLog = { blockNumber: bigint; blockHash: Hex; transactionHash: Hex; logIndex: number; topics: Hex[]; data: Hex };
@@ -25,56 +26,40 @@ const segmentDirectory = "segments";
 const scopeDirectory = (directory: string, chainId: bigint, guard: Address) =>
   join(resolve(directory), chainId.toString(), guard.toLowerCase());
 
-const manifestBody = ({ chainId, guard, fromBlock }: ArchiveScope) =>
-  ({ version: "1", chainId: chainId.toString(), guard: getAddress(guard), fromBlock: fromBlock.toString() });
+const manifestCodec = table({
+  version: constant("1", "archive version"), chainId: field.uint, guard: field.checksummed, fromBlock: field.uint,
+});
 
-function segmentBody({ chainId, guard }: ArchiveScope, segment: ArchiveSegment) {
-  return {
-    chainId: chainId.toString(),
-    guard: getAddress(guard),
-    fromBlock: segment.fromBlock.toString(),
-    toBlock: segment.toBlock.toString(),
-    toBlockHash: segment.toBlockHash,
-    logs: segment.logs.map((l) => ({
-      blockNumber: l.blockNumber.toString(), blockHash: l.blockHash, transactionHash: l.transactionHash,
-      logIndex: l.logIndex.toString(), topics: l.topics, data: l.data,
-    })),
-    approvals: segment.approvals.map((a) => ({
-      childSafe: getAddress(a.childSafe), messageHash: a.messageHash, blockNumber: a.blockNumber.toString(), result: a.result,
-    })),
-  };
-}
+const logIndex: Codec<number> = {
+  read(v, at) {
+    const n = uint(v, at);
+    if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`${at}: exceeds Number.MAX_SAFE_INTEGER`);
+    return Number(n);
+  },
+  write: (v) => v.toString(),
+};
 
-function parseSegment(value: unknown, scope: ArchiveScope, at: string): ArchiveSegment {
-  const o = object(value, ["chainId", "guard", "fromBlock", "toBlock", "toBlockHash", "logs", "approvals"], at);
-  if (uint(o.chainId, `${at}.chainId`) !== scope.chainId || address(o.guard, `${at}.guard`) !== getAddress(scope.guard)) {
-    throw new Error(`${at}: belongs to another chain or guard`);
-  }
-  return {
-    fromBlock: uint(o.fromBlock, `${at}.fromBlock`),
-    toBlock: uint(o.toBlock, `${at}.toBlock`),
-    toBlockHash: word(o.toBlockHash, `${at}.toBlockHash`),
-    logs: array(o.logs, `${at}.logs`).map((entry, i) => {
-      const where = `${at}.logs[${i}]`;
-      const l = object(entry, ["blockNumber", "blockHash", "transactionHash", "logIndex", "topics", "data"], where);
-      return {
-        blockNumber: uint(l.blockNumber, `${where}.blockNumber`), blockHash: word(l.blockHash, `${where}.blockHash`),
-        transactionHash: word(l.transactionHash, `${where}.transactionHash`),
-        logIndex: Number(uint(l.logIndex, `${where}.logIndex`)),
-        topics: array(l.topics, `${where}.topics`).map((t, j) => word(t, `${where}.topics[${j}]`)),
-        data: bytesHex(l.data, `${where}.data`),
-      };
-    }),
-    approvals: array(o.approvals, `${at}.approvals`).map((entry, i) => {
-      const where = `${at}.approvals[${i}]`;
-      const a = object(entry, ["childSafe", "messageHash", "blockNumber", "result"], where);
-      return {
-        childSafe: address(a.childSafe, `${where}.childSafe`), messageHash: word(a.messageHash, `${where}.messageHash`),
-        blockNumber: uint(a.blockNumber, `${where}.blockNumber`), result: bytesHex(a.result, `${where}.result`),
-      };
-    }),
-  };
-}
+const segmentTable = table({
+  chainId: field.uint,
+  guard: field.checksummed,
+  fromBlock: field.uint,
+  toBlock: field.uint,
+  toBlockHash: field.word,
+  logs: list(table({
+    blockNumber: field.uint, blockHash: field.word, transactionHash: field.word, logIndex, topics: list(field.word), data: field.bytes,
+  })),
+  approvals: list(table({ childSafe: field.checksummed, messageHash: field.word, blockNumber: field.uint, result: field.bytes })),
+});
+
+/** A segment file names the chain and guard of its scope, which must be the archive's. */
+const segmentCodec = (scope: ArchiveScope): Codec<ArchiveSegment> => mapped(
+  segmentTable,
+  ({ chainId, guard, ...segment }, at) => {
+    if (chainId !== scope.chainId || guard !== getAddress(scope.guard)) throw new Error(`${at}: belongs to another chain or guard`);
+    return segment;
+  },
+  (segment) => ({ ...segment, chainId: scope.chainId, guard: scope.guard }),
+);
 
 /** Logs in chain order and inside the range, so every reader sees one history. */
 function requireOrdered({ fromBlock, toBlock, logs }: ArchiveSegment, at: string): void {
@@ -105,7 +90,8 @@ export class EvidenceArchive {
   static async create(directory: string, scope: ArchiveScope): Promise<EvidenceArchive> {
     const path = scopeDirectory(directory, scope.chainId, scope.guard);
     await makeDirectory(join(path, segmentDirectory));
-    await writeOnce(join(path, manifestName), manifestBody(scope));
+    const manifestPath = join(path, manifestName);
+    await writeOnce(manifestPath, manifestCodec.write({ ...scope, version: "1" }, manifestPath) as object);
     return EvidenceArchive.open(directory, scope);
   }
 
@@ -117,13 +103,9 @@ export class EvidenceArchive {
       if (!isCode(error, "ENOENT")) throw error;
       throw new Error(`no archive of guard ${guard} on chain ${chainId} under ${directory}`);
     });
-    const m = object(manifest, ["version", "chainId", "guard", "fromBlock"], manifestPath);
-    if (m.version !== "1") throw new Error(`${manifestPath}: unsupported archive version`);
-    if (uint(m.chainId, `${manifestPath}.chainId`) !== chainId ||
-        address(m.guard, `${manifestPath}.guard`) !== getAddress(guard)) {
-      throw new Error(`${manifestPath}: belongs to another chain or guard`);
-    }
-    const fromBlock = uint(m.fromBlock, `${manifestPath}.fromBlock`);
+    const m = manifestCodec.read(manifest, manifestPath);
+    if (m.chainId !== chainId || m.guard !== getAddress(guard)) throw new Error(`${manifestPath}: belongs to another chain or guard`);
+    const { fromBlock } = m;
     const archive = new EvidenceArchive(path, { chainId, guard: getAddress(guard), fromBlock });
     // Interrupted writes leave only `.tmp-` files, which no read uses.
     const starts = (await readdir(join(path, segmentDirectory)))
@@ -132,7 +114,7 @@ export class EvidenceArchive {
       .sort((a, b) => (a < b ? -1 : 1));
     for (const start of starts) {
       const file = archive.segmentPath(start);
-      archive.add(parseSegment(await readBody(file), archive.scope, file), start, file);
+      archive.add(segmentCodec(archive.scope).read(await readBody(file), file), start, file);
     }
     return archive;
   }
@@ -172,8 +154,9 @@ export class EvidenceArchive {
     const file = this.segmentPath(segment.fromBlock);
     if (segment.fromBlock !== this.nextBlock) throw new Error(`the next segment starts at block ${this.nextBlock}`);
     // Parse what will be written, so nothing unreadable reaches disk.
-    const body = segmentBody(this.scope, segment);
-    const parsed = parseSegment(body, this.scope, file);
+    const codec = segmentCodec(this.scope);
+    const body = codec.write(segment, file) as object;
+    const parsed = codec.read(body, file);
     requireOrdered(parsed, file);
     await writeOnce(file, body);
     this.add(parsed, segment.fromBlock, file);

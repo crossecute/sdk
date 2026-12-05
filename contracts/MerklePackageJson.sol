@@ -8,7 +8,7 @@ import {PlanJson} from "./PlanJson.sol";
 /// @title MerklePackageJson
 /// @notice Writes a `MerklePackage` as the file `parseMerklePackage` reads in the TypeScript SDK and
 ///         signers review: decimal-string integers, lowercase hex, and the field order of
-///         `merklePackageToJSON`.
+///         `merklePackageToJsonObject`.
 library MerklePackageJson {
     Vm private constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 

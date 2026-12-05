@@ -1,5 +1,5 @@
 import {
-  type Address, type Hex, type PublicClient, createPublicClient, custom, decodeFunctionResult, getAddress, keccak256,
+  type Address, type Hex, type PublicClient, createPublicClient, custom, decodeFunctionResult, getAbiItem, getAddress, keccak256,
   parseEventLogs, toEventSelector, toHex, zeroHash,
 } from "viem";
 import { type EvidenceArchive } from "./archive.js";
@@ -10,15 +10,13 @@ import { crossecuteGuardAbi, sourceAuthorityGuardAbi } from "./signedAbi.js";
 
 type SourceRpc = Pick<PublicClient, "readContract" | "getLogs">;
 
-const eventOf = <const Abi extends readonly { type: string; name?: string }[], Name extends string>(abi: Abi, name: Name) =>
-  abi.find((entry) => entry.type === "event" && entry.name === name) as Extract<Abi[number], { type: "event"; name: Name }>;
 const events = [
-  eventOf(sourceAuthorityGuardAbi, "AuthorityActivated"),
-  eventOf(sourceAuthorityGuardAbi, "AuthorityPublished"),
-  eventOf(sourceAuthorityGuardAbi, "AuthorityUpdateExecuted"),
-  eventOf(crossecuteGuardAbi, "RootRegistrationPublished"),
+  getAbiItem({ abi: sourceAuthorityGuardAbi, name: "AuthorityActivated" }),
+  getAbiItem({ abi: sourceAuthorityGuardAbi, name: "AuthorityPublished" }),
+  getAbiItem({ abi: sourceAuthorityGuardAbi, name: "AuthorityUpdateExecuted" }),
+  getAbiItem({ abi: crossecuteGuardAbi, name: "RootRegistrationPublished" }),
 ] as const;
-const leafTopic = toEventSelector(eventOf(crossecuteGuardAbi, "LeafPublished"));
+const leafTopic = toEventSelector(getAbiItem({ abi: crossecuteGuardAbi, name: "LeafPublished" }));
 
 /** The archive's logs, answering `getLogs` as a node holding exactly them would. */
 function archivedLogs(archive: EvidenceArchive): Pick<PublicClient, "getLogs"> {
@@ -165,7 +163,7 @@ export type ArchiveReport = {
 export async function verifyEvidenceArchive(
   archive: EvidenceArchive, rpc?: Pick<PublicClient, "readContract" | "getBlock" | "getChainId">,
 ): Promise<ArchiveReport> {
-  const { cursor, scope: { chainId, guard, fromBlock } } = archive;
+  const { cursor, scope: { chainId, fromBlock } } = archive;
   if (cursor === undefined) throw new Error("the archive holds no blocks");
   const logs = guardEvents(archive);
   const of = <Name extends (typeof logs)[number]["eventName"]>(name: Name) =>

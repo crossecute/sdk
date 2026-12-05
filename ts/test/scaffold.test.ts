@@ -9,6 +9,7 @@ import {
   serializeMerklePackage, serializeScaffoldInput, signedTransmitterAbi,
 } from "../src/index.js";
 import { scaffoldFromConfig } from "../src/scaffoldConfig.js";
+import { mixedCaseHex } from "./hexCase.js";
 
 type Reads = {
   safeVersion: string; safeNonce: string; recipient?: Hex; threshold?: string; fee?: string; balance?: string;
@@ -92,6 +93,16 @@ describe("scaffold inputs", () => {
       JSON.stringify(JSON.parse(text), null, 2) + "\n",
     ]) expect(() => parseScaffoldInput(bad)).toThrow();
     expect(() => parseScaffoldInput(text.replace('"kind":"signed-send"', '"kind":"other"'))).toThrow("input.kind");
+  });
+
+  it("writes a register-root package canonically whatever its hex case in memory", () => {
+    const text = JSON.stringify(vector("register-root").input) + "\n";
+    const input = parseScaffoldInput(text);
+    if (input.kind !== "register-root") throw new Error("not register-root");
+    const mixed = { ...input, merkle: mixedCaseHex(input.merkle) };
+    expect(mixed.merkle.root).not.toBe(input.merkle.root);
+    expect(serializeScaffoldInput(mixed)).toBe(text);
+    expect(parseScaffoldInput(serializeScaffoldInput(mixed))).toEqual(input);
   });
 
   it("derives the output path as ProposalJson.outputPath does", () => {
@@ -224,6 +235,34 @@ describe("crossecute scaffold", () => {
     const { args } = decodeFunctionData({ abi: signedTransmitterAbi, data: (await scaffoldProposal(
       rpcFor(input, { safeVersion: "1.5.0", safeNonce: "7" })("OPTIMISM_RPC_URL"), parsed, 1n)).envelope.tx.data });
     expect(args).toEqual([merkle.root]);
+  });
+
+  it("reads each kind's config fields, chain-derived ones replaced, before any chain read", async () => {
+    const noRpc = () => { throw new Error("no rpc"); };
+    const claim = "producerRepo, safeNetwork, sourceRpcEnv, sourceBlock, safe, nonce, registry";
+    for (const [kind, required, optional] of [
+      ["signed-send", "transmitter, destinationChainId, calls, attributes", ", feeBufferBps"],
+      ["register-root", "transmitter, merkle", ""],
+      ["signed-bootstrap", "transmitter, destinationChainId, setupCalls, attributes, guardFromBlock", ", feeBufferBps"],
+      ["authority-relay", "relays, guardFromBlock", ", multicall"],
+    ]) {
+      await expect(scaffoldFromConfig(kind, base, "x", noRpc)).rejects.toThrow(
+        `config: fields must be exactly ${claim}, ${required} and optionally producerCommit, producerSetup${optional}`);
+    }
+    const relay = {
+      destinationRpcEnv: "BASE_RPC_URL", destinationBlock: "5", transmitter: base.safe, receiver: base.registry, attributes: [],
+    };
+    const relayConfig = { ...base, guardFromBlock: "1", relays: [relay] };
+    await expect(scaffoldFromConfig("authority-relay", { ...relayConfig, relays: [{ ...relay, receiver: "0x12" }] }, "x", noRpc))
+      .rejects.toThrow("config.relays[0].receiver: not an address");
+    await expect(scaffoldFromConfig("authority-relay", { ...relayConfig, relays: [{ ...relay, previousHead: base.safe }] }, "x", noRpc))
+      .rejects.toThrow("config.relays[0]: fields must be exactly");
+    const bootstrap = {
+      ...base, transmitter: base.safe, destinationChainId: "8453", setupCalls: send.input.calls, attributes: [], guardFromBlock: "1",
+    };
+    for (const [kind, config] of [["authority-relay", relayConfig], ["signed-bootstrap", bootstrap]] as const) {
+      await expect(scaffoldFromConfig(kind, config, "x", noRpc)).rejects.toThrow("no rpc");
+    }
   });
 
   it("refuses an unknown kind or config field", async () => {

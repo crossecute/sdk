@@ -1,6 +1,6 @@
 import {
   type Abi, type Address, type Hex, type PublicClient, concat, createPublicClient, createWalletClient, defineChain,
-  encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, http, pad, parseAbi, toHex, zeroAddress, zeroHash,
+  encodeDeployData, encodeFunctionData, getAddress, http, pad, parseAbi, toHex, zeroAddress, zeroHash,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {

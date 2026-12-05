@@ -1,7 +1,6 @@
 import { dirname, join, resolve } from "node:path";
-import {
-  type AuthoritySubmissionRecord, checkedAuthoritySubmission, submitAuthorityCalldata,
-} from "./authority.js";
+import { type AuthoritySubmissionRecord, checkedAuthoritySubmission } from "./authorityProposal.js";
+import { submitAuthorityCalldata } from "./authorityRelay.js";
 import { makeDirectory, readBody, writeOnce } from "./files.js";
 import { address, bytesHex, object, uint, word } from "./json.js";
 

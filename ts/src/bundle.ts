@@ -1,12 +1,12 @@
 import { type Address, type Hex, decodeFunctionData } from "viem";
-import { type SafeTxEnvelope, parseSafeTxFields, safeTxFieldNames, safeTxHashes, serializeSafeTxFields } from "./safeTx.js";
+import { type SafeTx, type SafeTxEnvelope, parseSafeTxFields, safeTxHashes, serializeSafeTxFields } from "./safeTx.js";
 import {
-  type NestedSafeApproval, type SafeTxEvidence, type SignedSafeTx, requireSignedDispatchRange, registerRootCalldata, relayLeafCalldata, sendMessageCalldataSigned,
+  type NestedSafeApproval, type SafeTxEvidence, requireSignedDispatchRange, registerRootCalldata, relayLeafCalldata, sendMessageCalldataSigned,
   submitLeafCalldata, submitMessageCalldata,
 } from "./signed.js";
 import { signedTransmitterAbi } from "./signedAbi.js";
 import { type MerklePackage, merklePackageFromJsonObject, merklePackageToJsonObject, requireMerklePackage } from "./merkle.js";
-import { address, array, bytesHex, object, uint, word } from "./json.js";
+import { type Codec, constant, field, list, mapped, nullable, table } from "./codec.js";
 
 /** Version of the exported delivery bundle layout. */
 export const DELIVERY_BUNDLE_VERSION = 1;
@@ -108,42 +108,35 @@ export function submitMessageFromBundle(bundle: DeliveryBundle): Hex {
   return submitMessageCalldata(bundle.evidence);
 }
 
-const signedTxToJSON = ({ safeTx, signatures }: SignedSafeTx) => ({ safeTx: serializeSafeTxFields(safeTx), signatures });
-const signedTxFromJSON = (raw: unknown, at: string): SignedSafeTx => {
-  const o = object(raw, ["safeTx", "signatures"], at);
-  return { safeTx: parseSafeTxFields(object(o.safeTx, safeTxFieldNames, `${at}.safeTx`)), signatures: bytesHex(o.signatures, `${at}.signatures`) };
-};
+const signedSafeTx = table({
+  safeTx: { read: parseSafeTxFields, write: serializeSafeTxFields } as Codec<SafeTx>,
+  signatures: field.bytes,
+});
+
+const merklePackage: Codec<MerklePackage> = { read: merklePackageFromJsonObject, write: merklePackageToJsonObject };
+
+/** The file lists the evidence's two parts at the top level. */
+const deliveryBundleCodec: Codec<DeliveryBundle> = mapped(
+  table({
+    version: constant(DELIVERY_BUNDLE_VERSION, "delivery bundle version"),
+    safe: field.address,
+    homeChainId: field.uint,
+    safeTxHash: field.word,
+    signedSafeTx,
+    nestedApprovals: list(table({ childSafe: field.address, messageHash: field.word, approval: signedSafeTx })),
+    merkle: nullable(merklePackage),
+  }),
+  ({ signedSafeTx, nestedApprovals, ...bundle }) => ({ ...bundle, evidence: { signedSafeTx, nestedApprovals } }),
+  ({ evidence, ...bundle }) => ({ ...bundle, ...evidence, merkle: bundle.merkle }),
+);
 
 export function deliveryBundleToJsonObject(bundle: DeliveryBundle): unknown {
-  return {
-    version: bundle.version,
-    safe: bundle.safe,
-    homeChainId: bundle.homeChainId.toString(),
-    safeTxHash: bundle.safeTxHash,
-    signedSafeTx: signedTxToJSON(bundle.evidence.signedSafeTx),
-    nestedApprovals: bundle.evidence.nestedApprovals.map((n) => ({ childSafe: n.childSafe, messageHash: n.messageHash, approval: signedTxToJSON(n.approval) })),
-    merkle: bundle.merkle ? merklePackageToJsonObject(bundle.merkle) : null,
-  };
+  return deliveryBundleCodec.write(bundle, "bundle");
 }
 
 /** Reads the JSON layout strictly. The result is not verified; call `requireDeliveryBundle`. */
 export function deliveryBundleFromJsonObject(raw: unknown): DeliveryBundle {
-  const o = object(raw, ["version", "safe", "homeChainId", "safeTxHash", "signedSafeTx", "nestedApprovals", "merkle"], "bundle");
-  if (o.version !== DELIVERY_BUNDLE_VERSION) throw new Error("bundle.version: unsupported delivery bundle version");
-  return {
-    version: DELIVERY_BUNDLE_VERSION,
-    safe: address(o.safe, "bundle.safe"),
-    homeChainId: uint(o.homeChainId, "bundle.homeChainId"),
-    safeTxHash: word(o.safeTxHash, "bundle.safeTxHash"),
-    evidence: {
-      signedSafeTx: signedTxFromJSON(o.signedSafeTx, "bundle.signedSafeTx"),
-      nestedApprovals: array(o.nestedApprovals, "bundle.nestedApprovals").map((r, i): NestedSafeApproval => {
-        const n = object(r, ["childSafe", "messageHash", "approval"], `bundle.nestedApprovals[${i}]`);
-        return { childSafe: address(n.childSafe, "childSafe"), messageHash: word(n.messageHash, "messageHash"), approval: signedTxFromJSON(n.approval, `bundle.nestedApprovals[${i}].approval`) };
-      }),
-    },
-    ...(o.merkle !== null && { merkle: merklePackageFromJsonObject(o.merkle) }),
-  };
+  return deliveryBundleCodec.read(raw, "bundle");
 }
 
 export function serializeDeliveryBundle(bundle: DeliveryBundle): string {

@@ -2,7 +2,7 @@ import type { Hex } from "viem";
 import {
   type ExecutionLeaf, dispatchLeafHash, dispatchTreeFromHashes, encodeExecutionLeaf, executionId, publishLeavesCalldata,
 } from "./signed.js";
-import { array, bytesHex, object, uint, word } from "./json.js";
+import { type Codec, constant, field, list, mapped, table } from "./codec.js";
 
 /** Version of the package layout and of the leaf, root and proof rules it records. */
 export const MERKLE_PACKAGE_VERSION = 1;
@@ -96,54 +96,30 @@ export function publishMerklePackageCalldata(pkg: MerklePackage): Hex {
   return publishLeavesCalldata(pkg.leaves.map(({ leaf }) => encodeExecutionLeaf(leaf)));
 }
 
-type FieldType = "bytes" | "uint" | "bytes[]";
-/** One table drives the JSON writer, the strict reader and the exact key set. */
-const LEAF_FIELDS: readonly (readonly [keyof ExecutionLeaf & string, FieldType])[] = [
-  ["destination", "bytes"], ["nonce", "uint"], ["validAfter", "uint"], ["deadline", "uint"], ["calls", "bytes"], ["attributes", "bytes[]"],
-];
+const leafFields = {
+  destination: field.lowerBytes, nonce: field.uint, validAfter: field.uint, deadline: field.uint, calls: field.lowerBytes,
+  attributes: list(field.lowerBytes),
+} satisfies Record<keyof ExecutionLeaf, Codec<unknown>>;
 
-function fieldFromJSON(v: unknown, type: FieldType, at: string): unknown {
-  if (type === "uint") return uint(v, at);
-  if (type === "bytes") return bytesHex(v, at);
-  return array(v, at).map((a, i) => bytesHex(a, `${at}[${i}]`));
-}
+/** Hex is written lowercase whatever its case in memory, the one form `MerklePackageJson` and the scaffold input share. */
+const merklePackageCodec: Codec<MerklePackage> = table({
+  version: constant(MERKLE_PACKAGE_VERSION, "Merkle package version"),
+  root: field.lowerWord,
+  receiverNonces: list(table({ destination: field.lowerBytes, nextNonce: field.uint })),
+  leaves: list(mapped(
+    table({ ...leafFields, hash: field.lowerWord, proof: list(field.lowerWord) }),
+    ({ hash, proof, ...leaf }) => ({ leaf, hash, proof }),
+    ({ leaf, hash, proof }) => ({ ...leaf, hash, proof }),
+  )),
+});
 
 export function merklePackageToJsonObject(pkg: MerklePackage): unknown {
-  return {
-    version: pkg.version,
-    root: pkg.root,
-    receiverNonces: pkg.receiverNonces.map((r) => ({ destination: r.destination, nextNonce: r.nextNonce.toString() })),
-    leaves: pkg.leaves.map((e) => ({
-      ...Object.fromEntries(LEAF_FIELDS.map(([name, type]) => {
-        const v = e.leaf[name];
-        return [name, type === "uint" ? (v as bigint).toString() : v];
-      })),
-      hash: e.hash,
-      proof: e.proof,
-    })),
-  };
+  return merklePackageCodec.write(pkg, "merkle");
 }
 
 /** Reads the JSON layout strictly. The result is not checked against its tree; call `requireMerklePackage`. */
 export function merklePackageFromJsonObject(raw: unknown, at = "merkle"): MerklePackage {
-  const o = object(raw, ["version", "root", "receiverNonces", "leaves"], at);
-  if (o.version !== MERKLE_PACKAGE_VERSION) throw new Error(`${at}.version: unsupported Merkle package version`);
-  return {
-    version: MERKLE_PACKAGE_VERSION,
-    root: word(o.root, `${at}.root`),
-    receiverNonces: array(o.receiverNonces, `${at}.receiverNonces`).map((r, i) => {
-      const n = object(r, ["destination", "nextNonce"], `${at}.receiverNonces[${i}]`);
-      return { destination: bytesHex(n.destination, "destination"), nextNonce: uint(n.nextNonce, "nextNonce") };
-    }),
-    leaves: array(o.leaves, `${at}.leaves`).map((r, i): MerkleEntry => {
-      const p = `${at}.leaves[${i}]`, l = object(r, [...LEAF_FIELDS.map(([name]) => name), "hash", "proof"], p);
-      return {
-        leaf: Object.fromEntries(LEAF_FIELDS.map(([name, type]) => [name, fieldFromJSON(l[name], type, `${p}.${name}`)])) as unknown as ExecutionLeaf,
-        hash: word(l.hash, `${p}.hash`),
-        proof: array(l.proof, `${p}.proof`).map((w, j) => word(w, `${p}.proof[${j}]`)),
-      };
-    }),
-  };
+  return merklePackageCodec.read(raw, at);
 }
 
 export function serializeMerklePackage(pkg: MerklePackage): string {
