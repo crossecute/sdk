@@ -23,10 +23,9 @@ update head of that Safe for each descendant. Each Safe has at most 16 immediate
 `selection(safe).authorityHash` and a bootstrap must match.
 
 Each receiver stores the head and graph its own bootstrap carried, on the provider's and source
-transceiver's authentication, and advances only through authority updates submitted to it.
-Owners can read `selection()` and `graph(selection().authorityHash)` on a receiver before relying
-on it. Each receiver starts at the head in its authenticated bootstrap and advances one signed
-successor at a time.
+transceiver's authentication, and advances one signed successor at a time, only through authority
+updates submitted to it. Owners can read `selection()` and `graph(selection().authorityHash)` on a
+receiver before relying on it.
 
 ## Authority proposals
 

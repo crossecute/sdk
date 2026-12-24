@@ -224,7 +224,7 @@ receiver. Check the receiver's stored authority before choosing them. Export ver
 individual signatures against the exact queued Safe transaction and packs them in Safe owner
 address order. This queue workflow accepts typed-data and Safe `eth_sign` EOA signatures.
 For nested Safe signatures, assemble the full Safe signature blob and any nested evidence with
-the existing bundle builder. The receiver checks the actual quorum and execution conditions.
+`buildDeliveryBundle`. The receiver checks the actual quorum and execution conditions.
 
 An independent submitter can load `delivery.json` with `parseDeliveryBundle`, build calldata
 with `submitMessageFromBundle(bundle)` or `submitLeafFromBundle(bundle, index)`, and send it
