@@ -4,7 +4,7 @@ Catch failing cross-chain operations before you ask Safe signers to approve them
 
 ![Planned calls are simulated on each destination, built into one Safe transaction, and checked against the plan](https://raw.githubusercontent.com/crossecute/sdk/main/docs/images/overview.svg)
 
-The SDK targets `@crossecute/protocol` 0.5.1.
+The SDK targets `@crossecute/protocol` 0.5.2.
 
 ## Verify a sample Safe transaction
 

@@ -1,5 +1,5 @@
 {
-  "revision": "536a30d6aab1369bb8f5ac39f85fde49234c1992",
+  "revision": "b0a79a16b8e39ab6849866080868e7a7da7de35f",
   "optionsAttribute": {
     "source": "contracts/evm/src/protocols/layerzero/LzMessage.sol",
     "string": "crossecute.lz.options",

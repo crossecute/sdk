@@ -47,10 +47,10 @@ before the source transaction executes, and canceling the source transaction doe
 ## Install
 
 ```bash
-pnpm add @crossecute/sdk @crossecute/protocol@0.5.1 viem @openzeppelin/contracts@5.4.0 @openzeppelin/contracts-upgradeable@5.4.0
+pnpm add @crossecute/sdk @crossecute/protocol@0.5.2 viem @openzeppelin/contracts@5.4.0 @openzeppelin/contracts-upgradeable@5.4.0
 ```
 
-With npm, use `npm install` with the same packages. The SDK is built against `@crossecute/protocol` 0.5.1, so install
+With npm, use `npm install` with the same packages. The SDK is built against `@crossecute/protocol` 0.5.2, so install
 that version and let both packages resolve one copy.
 
 Add these Foundry remappings to your project:

@@ -5,7 +5,7 @@ Part of the [SDK usage guide](usage.md).
 The `layerzero-oft` binding sends every message through an OFT its own team operates, from the
 conduit itself, and a factory with no owner creates the conduit at home and its receiver on each
 destination. Its rules are protocol's
-[`docs/providers/layerzero-oft-spec.md`](https://github.com/crossecute/protocol/blob/536a30d6aab1369bb8f5ac39f85fde49234c1992/docs/providers/layerzero-oft-spec.md)
+[`docs/providers/layerzero-oft-spec.md`](https://github.com/crossecute/protocol/blob/b0a79a16b8e39ab6849866080868e7a7da7de35f/docs/providers/layerzero-oft-spec.md)
 (L1 to L5 and the OFT prerequisites O1 to O7). Use the signed SDK builders `sendMessageCalldataSigned`, `registerRootCalldata`, `relayLeafCalldata`, `submitLeafCalldata`,
 `submitMessageCalldata`, `bootstrapCalldataSigned`, the Merkle package and the delivery bundle. The OFT
 transmitter implements the same signed bootstrap hooks as every signed transmitter, and the factory's
