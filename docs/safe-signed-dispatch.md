@@ -17,7 +17,7 @@ configured transceiver or factory.
 retain their input order, each pair is hashed smaller child first, and an unpaired node moves
 up unchanged. `scripts/sync-protocol.py` regenerates the SDK ABIs and protocol vectors from
 the pinned build revision. CI checks the generated files and the installed package version.
-The existing plain planner and `crossecute check` still handle plain plans only.
+The plain planner and `crossecute check` handle plain plans only.
 
 ## Standalone sends and direct delivery
 
