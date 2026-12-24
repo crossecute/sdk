@@ -4,7 +4,7 @@ Part of the [SDK usage guide](usage.md). The Safe must [activate its authority](
 before a signed bootstrap, and owners sign sends and root registrations
 [through Safe Queue](forge-attest.md#propose-confirm-and-export-through-safe-queue).
 
-The signed API targets `@crossecute/protocol` 0.5.1. It includes `SafeTxEvidence { signedSafeTx,
+The signed API targets `@crossecute/protocol` 0.5.2. It includes `SafeTxEvidence { signedSafeTx,
 nestedApprovals }`, `SignedSafeTx`, `NestedSafeApproval`, `AuthorityGraph`, execution leaves and
 `SignedBootstrap`. The SDK's signed transmitter and receiver ABIs combine the protocol interfaces
 with the inherited functions and events used by the SDK and the library errors needed to decode
