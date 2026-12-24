@@ -24,6 +24,27 @@ On other pages:
 To try the CLI with sample files, start with the [offline quickstart](../README.md#verify-a-sample-safe-transaction).
 The sample pair comes from the [Foundry Safe transaction test](../test/SafeTx.t.sol).
 
+## Choose a path
+
+```mermaid
+flowchart TD
+    Start{"What do you have?"}
+    Start -->|"A plan and a Safe transaction to review"| Check["Run crossecute check<br/>(Verify a transaction)"]
+    Start -->|"Calls to run on other chains"| Mode{"Is the conduit plain or Safe-signed?"}
+    Mode -->|"Plain"| Plan["Simulate the calls and build one Safe transaction<br/>(Foundry)"]
+    Mode -->|"Safe-signed"| Activate["Activate the Safe's authority<br/>(Safe authority)"]
+    Activate --> Build["Bootstrap the receiver, then build a standalone send or a Merkle root<br/>(Safe-signed dispatch)"]
+    Build --> Sign["Owners sign through Safe Queue<br/>(Forge Attest)"]
+    Plan --> Provider["Provider delivery: a source-chain transaction pays the provider,<br/>which delivers to the receiver"]
+    Sign --> Provider
+    Sign --> Direct["Direct submission: anyone sends the signed evidence<br/>to the receiver on the destination"]
+```
+
+The name in parentheses is the section or page that covers the step. A conduit's mode is fixed when its
+transmitter is created. A plain receiver runs what the provider delivers and refuses direct submission. A
+Safe-signed receiver verifies the owners' signatures itself, so a complete signed bundle can run there
+before the source transaction executes, and canceling the source transaction does not revoke it.
+
 ## Install
 
 ```bash
