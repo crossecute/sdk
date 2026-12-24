@@ -19,7 +19,7 @@ line_length = 120
 
 # The fork suite: `FOUNDRY_PROFILE=fork forge test`. It reads the live third-party contracts on
 # pinned forks of the launch chains and deploys Crossecute's from the pinned protocol release's
-# build in ./protocol (see docs/usage.md, Development). A missing RPC variable fails the test
+# build in ./protocol (see docs/development.md). A missing RPC variable fails the test
 # that needs it.
 [profile.fork]
 test = "fork"

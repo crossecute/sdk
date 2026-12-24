@@ -1,6 +1,6 @@
 # Run an evidence archive
 
-A template for operating the [evidence archive](../../docs/usage.md#archive-guard-evidence) of a signed-mode
+A template for operating the [evidence archive](../../docs/evidence-archive.md#archive-guard-evidence) of a signed-mode
 guard on a machine you control. It schedules `crossecute archive sync` and `verify`; there is no database,
 HTTP API or hosted service, and the archive is a directory of immutable files you copy like any other.
 Nothing here is deployed or operated by anyone: it is a starting point to copy. Who runs the indexer for a
@@ -30,9 +30,10 @@ carry an API key belong in a file only you can read.
 }
 ```
 
-The guard address is the release address of `CrossecuteGuard` that [docs/usage.md](../../docs/usage.md)
-gives, and which its own archive config example uses with chain 1. It is only an example here: confirm the
-address on the chain you archive.
+The guard address is the release address of `CrossecuteGuard` that
+[docs/safe-signed-dispatch.md](../../docs/safe-signed-dispatch.md) gives, and which the config example in
+[docs/evidence-archive.md](../../docs/evidence-archive.md#archive-guard-evidence) uses with chain 1. It is
+only an example here: confirm the address on the chain you archive.
 `rpcEnv` names the environment variable that holds that chain's RPC URL. Use a different variable per chain.
 All configs can share one `directory`, because files go under `<directory>/<chainId>/<guard>`.
 
@@ -44,7 +45,7 @@ log requests. The template ships a placeholder that is not a number, so a config
 before any request is made.
 
 `segmentBlocks` and `logRange` are optional and described in the
-[usage guide](../../docs/usage.md#archive-guard-evidence).
+[evidence archive guide](../../docs/evidence-archive.md#archive-guard-evidence).
 
 ## RPC requirements
 
