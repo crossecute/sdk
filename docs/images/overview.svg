@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 912 120" width="912" height="120" role="img" aria-labelledby="t">
+  <title id="t">Planned calls are simulated on each destination, built into one Safe transaction, and checked against the plan</title>
+  <rect width="912" height="120" rx="8" fill="#ffffff"/>
+  <g font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" fill="#1f2328">
+    <rect x="24" y="24" width="180" height="72" rx="6" fill="#f6f8fa" stroke="#59636e"/>
+    <text x="114" y="66">Planned calls</text>
+    <path d="M210 60H238" stroke="#59636e" stroke-width="2"/><path d="M246 60l-10 -6v12z" fill="#59636e"/>
+    <rect x="252" y="24" width="180" height="72" rx="6" fill="#f6f8fa" stroke="#59636e"/>
+    <text x="342" y="56">Simulate on</text>
+    <text x="342" y="77">each destination</text>
+    <path d="M438 60H466" stroke="#59636e" stroke-width="2"/><path d="M474 60l-10 -6v12z" fill="#59636e"/>
+    <rect x="480" y="24" width="180" height="72" rx="6" fill="#f6f8fa" stroke="#59636e"/>
+    <text x="570" y="56">Build one</text>
+    <text x="570" y="77">Safe transaction</text>
+    <path d="M666 60H694" stroke="#59636e" stroke-width="2"/><path d="M702 60l-10 -6v12z" fill="#59636e"/>
+    <rect x="708" y="24" width="180" height="72" rx="6" fill="#f6f8fa" stroke="#59636e"/>
+    <text x="798" y="56">Check against</text>
+    <text x="798" y="77">the plan</text>
+  </g>
+</svg>

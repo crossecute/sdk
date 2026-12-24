@@ -2,11 +2,7 @@
 
 Catch failing cross-chain operations before you ask Safe signers to approve them. The SDK simulates your calls on each destination with Foundry, packages them into one Safe transaction, and provides a CLI to check that the transaction matches the plan.
 
-```mermaid
-flowchart LR
-    Calls["Planned calls"] --> Sim["Simulate on each destination"]
-    Sim --> Tx["Build one Safe transaction"] --> Check["Check against the plan"]
-```
+![Planned calls are simulated on each destination, built into one Safe transaction, and checked against the plan](https://raw.githubusercontent.com/crossecute/sdk/main/docs/images/overview.svg)
 
 The SDK targets `@crossecute/protocol` 0.5.1.
 
