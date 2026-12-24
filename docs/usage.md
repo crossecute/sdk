@@ -28,16 +28,15 @@ The sample pair comes from the [Foundry Safe transaction test](../test/SafeTx.t.
 
 ```mermaid
 flowchart TD
-    Start{"What do you have?"}
-    Start -->|"A plan and a Safe transaction to review"| Check["Run crossecute check<br/>(Verify a transaction)"]
-    Start -->|"Calls to run on other chains"| Mode{"Is the conduit plain or Safe-signed?"}
-    Mode -->|"Plain"| Plan["Simulate the calls and build one Safe transaction<br/>(Foundry)"]
-    Mode -->|"Safe-signed"| Activate["Activate the Safe's authority<br/>(Safe authority)"]
-    Activate --> Build["Bootstrap the receiver, then build a standalone send or a Merkle root<br/>(Safe-signed dispatch)"]
+    Start(["What do you have?"])
+    Start -->|"A plan to review"| Check["Run crossecute check<br/>(Verify a transaction)"]
+    Start -->|"Calls for a plain conduit"| Plan["Simulate, then build one Safe transaction<br/>(Foundry)"]
+    Start -->|"Calls for a Safe-signed conduit"| Activate["Activate the Safe's authority<br/>(Safe authority)"]
+    Activate --> Build["Bootstrap, then build a send or Merkle root<br/>(Safe-signed dispatch)"]
     Build --> Sign["Owners sign through Safe Queue<br/>(Forge Attest)"]
-    Plan --> Provider["Provider delivery: a source-chain transaction pays the provider,<br/>which delivers to the receiver"]
+    Plan --> Provider["Provider delivery<br/>from a source-chain transaction"]
     Sign --> Provider
-    Sign --> Direct["Direct submission: anyone sends the signed evidence<br/>to the receiver on the destination"]
+    Sign --> Direct["Direct submission<br/>of signed evidence to the receiver"]
 ```
 
 The name in parentheses is the section or page that covers the step. A conduit's mode is fixed when its
