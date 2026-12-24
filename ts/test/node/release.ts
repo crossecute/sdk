@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type Abi, type Hex, keccak256 } from "viem";
 
-/** The pinned protocol release, as docs/usage.md (Development) lays it out for the fork suite. */
+/** The pinned protocol release, as docs/development.md lays it out for the fork suite. */
 export const protocolRoot = resolve(process.env.CROSSECUTE_PROTOCOL ?? new URL("../../../protocol", import.meta.url).pathname);
 const guardOut = join(protocolRoot, "contracts/safe-guard/out");
 const sdkOut = new URL("../../../out/", import.meta.url).pathname;

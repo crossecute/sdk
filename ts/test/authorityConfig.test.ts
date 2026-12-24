@@ -20,9 +20,9 @@ const config = {
 };
 
 describe("authority config", () => {
-  it("reads the usage guide's example", () => {
-    const guide = readFileSync(new URL("../../docs/usage.md", import.meta.url), "utf8");
-    const [, example] = guide.match(/#### Prepare an authority update from the command line[^]*?```json\n([^]*?)```/)!;
+  it("reads the Safe authority guide's example", () => {
+    const guide = readFileSync(new URL("../../docs/safe-authority.md", import.meta.url), "utf8");
+    const [, example] = guide.match(/### Prepare an authority update from the command line[^]*?```json\n([^]*?)```/)!;
     expect(parseAuthorityConfig(JSON.parse(example)).action.kind).toBe("ownership");
   });
 
