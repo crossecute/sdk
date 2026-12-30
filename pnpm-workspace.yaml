@@ -1,2 +1,6 @@
 minimumReleaseAgeExclude:
   - '@crossecute/protocol@0.5.2'
+# viem pins ws exactly, and 8.23.1 has GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr. The range stops
+# matching once viem pins a fixed version; the override can go then.
+overrides:
+  'ws@>=8.0.0 <8.23.2': 8.23.4
