@@ -38,16 +38,25 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # start <chain> <upstream RPC> <port>
+# anvil exits when the RPC cannot serve the latest block it just reported, which happens on public
+# RPCs whose servers are not all in sync ("block not found"). Each attempt asks for the latest
+# block again.
 start() {
-  anvil --fork-url "$2" --port "$3" >"out/local-stack/$1.log" 2>&1 &
-  pids+=("$!")
-  for _ in $(seq 120); do
-    cast chain-id --rpc-url "http://127.0.0.1:$3" >/dev/null 2>&1 && return
-    kill -0 "$!" 2>/dev/null || break
-    sleep 0.5
+  local attempt log="out/local-stack/$1.log"
+  for attempt in 1 2 3; do
+    ((attempt == 1)) || sleep 3
+    anvil --fork-url "$2" --port "$3" >"$log" 2>&1 &
+    pids[$3]=$!
+    for _ in $(seq 120); do
+      cast chain-id --rpc-url "http://127.0.0.1:$3" >/dev/null 2>&1 && return
+      kill -0 "$!" 2>/dev/null || break
+      sleep 0.5
+    done
+    kill "$!" 2>/dev/null || true
+    wait "$!" 2>/dev/null || true
+    echo "anvil for $1 did not start (attempt $attempt of 3); the end of $log:" >&2
+    tail -n 20 "$log" >&2
   done
-  echo "anvil for $1 did not start; the end of out/local-stack/$1.log:" >&2
-  tail -n 20 "out/local-stack/$1.log" >&2
   exit 1
 }
 start ethereum "$RPC_URL_ETHEREUM" "$port"
